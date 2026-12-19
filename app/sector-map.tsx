@@ -79,12 +79,12 @@ export function SectorMap({ raid, close }: { raid: Raid; close: () => void }) {
   }, [])
   const hero = raid.hero
   return (
-    <div role="dialog" aria-modal="true" aria-label="Mapa del sector" className="atlas">
+    <div role="dialog" aria-modal="true" aria-label="Sector map" className="atlas">
       <section>
         <div className="mapHeading">
           <MapIcon size={22} />
-          Bosque de Ceniza
-          <button onClick={close} aria-label="Cerrar mapa">
+          Ash Forest
+          <button onClick={close} aria-label="Close map">
             <X />
           </button>
         </div>
@@ -96,15 +96,15 @@ export function SectorMap({ raid, close }: { raid: Raid; close: () => void }) {
                 {e.code}
               </span>
             ))}
-            <div className="playerPin" aria-label="Tu ubicación" style={pos(hero)}>
+            <div className="playerPin" aria-label="Your position" style={pos(hero)}>
               <i style={{ transform: 'rotate(' + (Math.PI * 0.75 - hero.yaw) + 'rad)' }} />
             </div>
           </div>
           <div className="mapKey">
             <div className="where">
-              <i /> Tu ubicación
+              <i /> Your position
             </div>
-            <h3>Extracciones</h3>
+            <h3>Extraction points</h3>
             {exits.map((e) => (
               <div key={e.code} className="exitRow">
                 <span>{e.code}</span>
@@ -113,14 +113,14 @@ export function SectorMap({ raid, close }: { raid: Raid; close: () => void }) {
               </div>
             ))}
             <p>
-              <LogOut size={15} /> La flecha indica la salida más cercana.
+              <LogOut size={15} /> The arrow points to the nearest exit.
             </p>
           </div>
         </div>
         <footer>
           <span>Sector 01 · 128 × 128 m</span>
           <span>
-            En pausa &nbsp; <kbd>M</kbd> Cerrar
+            Paused &nbsp; <kbd>M</kbd> Close
           </span>
         </footer>
       </section>

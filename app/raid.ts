@@ -1,7 +1,12 @@
+import { visible } from './vision.ts'
+import { body, bleed, wound, injured, mobility, protection, labels } from './health.ts'
+import { origin, intersect, aimSurface, extend } from './hit.ts'
+import type { Position } from './world.ts'
 import {
   type Point,
   point,
   boxes,
+  caches,
   blocked,
   crossing,
   dist,
@@ -13,32 +18,11 @@ import {
   walkable,
 } from './world.ts'
 export { type Point, point, dist } from './world.ts'
-export type Stock = {
-  guns: number
-  knives: number
-  ammo: number
-  meds: number
-  parts: number
-  wins: number
-}
-export const initial: Stock = { guns: 3, knives: 3, ammo: 42, meds: 6, parts: 0, wins: 0 }
-export type Kit = Pick<Stock, 'guns' | 'knives' | 'ammo' | 'meds'>
-export const pack = (s: Stock): Kit => ({
-  guns: +!!s.guns,
-  knives: +!!s.knives,
-  ammo: Math.min(14, s.ammo),
-  meds: Math.min(2, s.meds),
-})
-export const subtract = (s: Stock, k: Kit) => ({
-  ...s,
-  guns: s.guns - k.guns,
-  knives: s.knives - k.knives,
-  ammo: s.ammo - k.ammo,
-  meds: s.meds - k.meds,
-})
+import { add, defs, worn, take, total, type Kind, type Store } from './inventory.ts'
 export type Actor = Point & {
   yaw: number
   walk: number
+  body: ReturnType<typeof body>
   hp: number
   flash: number
   slash: number
@@ -55,6 +39,7 @@ export function actor(p: Point): Actor {
     ...p,
     yaw: 0,
     walk: 0,
+    body: body(),
     hp: 100,
     flash: 0,
     slash: 0,
@@ -94,7 +79,7 @@ const sentry = (x: number, z: number, dx: number, dz: number) => ({
   last: point(x, z),
 })
 type Sentry = ReturnType<typeof sentry>
-export type Trace = { a: Point; b: Point; time: number; hostile: boolean }
+export type Trace = { a: Position; b: Position; time: number; hostile: boolean }
 export function sees(e: Sentry, p: Point) {
   const d = dist(e, p)
   const front = (p.x - e.x) * Math.sin(e.yaw) + (p.z - e.z) * Math.cos(e.yaw)
@@ -142,7 +127,12 @@ function navigate(e: Sentry, target: Point, speed: number, dt: number) {
   const next = e.path[0]
   if (!next) return 0
   face(e, next, dt)
-  const travel = move(e, next.x - e.x, next.z - e.z, Math.min(speed * dt, dist(e, next)))
+  const travel = move(
+    e,
+    next.x - e.x,
+    next.z - e.z,
+    Math.min(speed * mobility(e) * dt, dist(e, next)),
+  )
   if (dist(e, next) < 0.02) e.path.shift()
   if (!travel) e.path = []
   return travel
@@ -174,16 +164,41 @@ export class Raid {
   get exit() {
     return exits.reduce((best, p) => (dist(this.hero, p) < dist(this.hero, best) ? p : best))
   }
-  loot = boxes.map((p, i) => ({
-    ...p,
-    corpse: false,
-    open: false,
-    ammo: 3 + (i % 3),
-    meds: i % 2,
-    parts: 2 + i,
-    guns: +(i === 2),
-    knives: +(i === 3),
-  }))
+  loot: (Point & { corpse: boolean; source: Point; area: `loot:${number}` })[] = []
+  panel: 'health' | 'pack' | `loot:${number}` | null = null
+  store: Store
+  private container(p: Point, corpse: boolean, items: Partial<Record<Kind, number>>) {
+    const area = `loot:${this.loot.length}` as const
+    this.loot.push({ x: p.x, z: p.z, source: p, corpse, area })
+    for (const kind of Object.keys(items) as Kind[]) {
+      if (items[kind] && !add(this.store, kind, area, items[kind])) throw Error('Loot grid full')
+    }
+  }
+  empty(area: string) {
+    return !this.store.items.some((p) => p.area === area)
+  }
+  get weapon() {
+    return worn(this.store, 'Weapon')
+  }
+  get spec() {
+    return this.weapon && defs[this.weapon.kind]
+  }
+  get mag() {
+    return this.weapon?.loaded ?? 0
+  }
+  get reserve() {
+    return this.spec?.supply ? total(this.store, this.spec.supply) : 0
+  }
+  get knife() {
+    return worn(this.store, 'Blade')
+  }
+  private refill() {
+    const weapon = this.weapon,
+      d = this.spec
+    if (!weapon || !d?.supply) return
+    const n = Math.min(this.reserve, d.capacity! - weapon.loaded)
+    if (take(this.store, d.supply, n)) weapon.loaded += n
+  }
   traces: Trace[] = []
   keys = new Set<string>()
   held = false
@@ -212,21 +227,49 @@ export class Raid {
   get gait(): Gait {
     return this.sprinting ? 'sprint' : this.crouched ? 'crouch' : 'walk'
   }
-  mag: number
-  bag: Kit & { parts: number }
   kills = 0
   constructor(
-    k: Kit,
+    kit: Store,
     public sound: (hz: number, duration: number, noise?: boolean) => void,
     public shot: (source?: Point) => void = () => {},
     public step: (source: Point, gait: Gait) => void = () => {},
+    public random: () => number = Math.random,
   ) {
-    this.mag = k.guns ? Math.min(k.ammo, 7) : 0
-    this.bag = { ...k, ammo: k.ammo - this.mag, parts: 0 }
+    this.store = structuredClone(kit)
+    this.refill()
+    boxes.forEach((p, i) =>
+      this.container(p, false, {
+        parts: 2 + i,
+        ammo: 3 + (i % 3),
+        meds: i % 2,
+        bandage: 1,
+        ...[
+          { shotgun: 1, shells: 6 },
+          { large: 1, coat: 1 },
+          { pistol: 1, nine: 12 },
+          { helm: 1, knives: 1 },
+          { guns: 1, vest: 1 },
+        ][i],
+      }),
+    )
+    caches.forEach((p) =>
+      this.container(p, false, { bandage: 2, meds: 1, nine: 9, parts: 4, helm: 1 }),
+    )
     this.hero.yaw = -2.36
   }
+  seesLoot(p: Raid['loot'][number]) {
+    return visible(this.hero, p, p.corpse ? undefined : p.source)
+  }
   get near() {
-    return this.loot.find((p) => !p.open && dist(p, this.hero) < 1.9)
+    return this.loot
+      .filter(
+        (p) =>
+          dist(p, this.hero) < 1.9 &&
+          !this.empty(p.area) &&
+          this.seesLoot(p) &&
+          line(this.hero, p, 0.01, p.source),
+      )
+      .sort((a, b) => dist(a, this.hero) - dist(b, this.hero))[0]
   }
   get inside() {
     return dist(this.exit, this.hero) < 2.02
@@ -236,7 +279,7 @@ export class Raid {
   aimAt(cursor: Point, dt = 0) {
     const d = Math.hypot(cursor.x, cursor.z)
     const push =
-      this.held && !this.sprinting && !this.vault && this.bag.guns
+      this.held && !this.sprinting && !this.vault && this.weapon
         ? pistol.pan *
           Math.min(1, Math.max(0, (d - pistol.close) / (pistol.effective - pistol.close)))
         : 0
@@ -257,6 +300,7 @@ export class Raid {
     return (
       unaimed * (1 - focus) +
       aimed * focus +
+      (injured(this.hero, 'dominant') ? 0.86 : 0) +
       this.recoil +
       (this.sprinting ? 0.36 : this.moving ? 0.14 : 0)
     )
@@ -270,7 +314,7 @@ export class Raid {
     this.until = this.time + 2.35
   }
   press(code: string) {
-    if (this.done || this.mapOpen || this.vault) return
+    if (this.done || this.panel || this.mapOpen || this.vault) return
     if (code === 'Space') {
       const target = this.jumpTarget
       if (!target) return
@@ -282,40 +326,19 @@ export class Raid {
       this.sprinting = false
       return
     }
-    const b = this.bag
     if (code === 'KeyC') this.crouched = !this.crouched
-    if (code === 'KeyE' && this.near) {
-      const p = this.near
-      p.open = true
-      b.parts += p.parts
-      b.ammo += p.ammo
-      b.meds += p.meds
-      b.guns += p.guns
-      b.knives += p.knives
-      this.say(
-        '+' +
-          p.parts +
-          ' piezas   +' +
-          p.ammo +
-          ' balas' +
-          (p.meds ? '   +1 cura' : '') +
-          (p.guns ? '   +1 M1911' : '') +
-          (p.knives ? '   +1 cuchillo' : ''),
-      )
+    if (code === 'KeyH' || code === 'KeyI' || (code === 'KeyE' && this.near)) {
+      this.panel = code === 'KeyH' ? 'health' : code === 'KeyI' ? 'pack' : this.near.area
+      this.held = false
+      this.keys.clear()
+      this.aim = this.reload = 0
       this.sound(780, 0.15)
     }
     if (code === 'KeyF') this.attack(true)
-    if (code === 'KeyR' && b.guns && this.reload <= 0 && this.mag < 7) {
-      if (!b.ammo) return this.say('Sin munición de reserva')
+    if (code === 'KeyR' && this.spec && this.reload <= 0 && this.mag < this.spec.capacity!) {
+      if (!this.reserve) return this.say('No matching ammo in pack')
       this.reload = 1.25
       this.sound(386, 0.09)
-    }
-    if (code === 'KeyH') {
-      if (!b.meds) return this.say('Sin curas')
-      if (this.hero.hp === 100) return this.say('Salud completa')
-      b.meds--
-      this.hero.hp = Math.min(100, this.hero.hp + 42)
-      this.sound(610, 0.19)
     }
   }
   private noise(radius: number) {
@@ -336,55 +359,89 @@ export class Raid {
   }
   attack(melee = false, offset?: Point) {
     if (this.done || this.vault || this.cooldown > 0 || this.reload > 0) return
-    const a = this.hero,
-      b = this.bag
-    if (melee && !b.knives) return this.say('Sin cuchillo')
-    if (!melee && !b.guns) return this.say('Sin pistola')
-    if (!melee && !this.mag) return this.say(b.ammo ? 'R  ·  Recarga' : 'Sin munición')
-    this.cooldown = melee ? 0.54 : 0.26
+    if (this.mapOpen || this.panel) return
+    const a = this.hero
+    if (melee && !this.knife) return this.say('No knife equipped')
+    if (!melee && !this.weapon) return this.say('No weapon equipped')
+    if (!melee && !this.mag) return this.say(this.reserve ? 'R · Reload' : 'No matching ammo')
+    this.cooldown = melee ? 0.54 : this.weapon?.kind === 'shotgun' ? 0.68 : 0.26
     const yaw =
       offset && !melee ? Math.atan2(offset.x + this.look.x, offset.z + this.look.z) : a.yaw
     if (melee) a.slash = 0.26
     else {
-      this.mag--
+      this.weapon!.loaded--
       this.recoil = Math.min(0.52, this.recoil + 0.215)
       a.flash = 0.09
       this.noise(22)
     }
     if (melee) this.sound(250, 0.09, true)
     else this.shot()
-    let end: Point = a
-    for (let i = 0.1; i < (melee ? 1.67 : pistol.reach); i += 0.1) {
-      end = point(a.x + Math.sin(yaw) * i, a.z + Math.cos(yaw) * i)
-      if (blocked(end.x, end.z, 0, !melee)) break
-      const victim = this.enemies.find((e) => e.hp > 0 && dist(e, end) < (melee ? 0.85 : 0.46))
-      if (victim) {
-        victim.hp -= melee ? 38 : 34
-        remember(victim, a, 'investigate')
-        this.hit = 0.2
-        if (victim.hp <= 0) {
-          victim.seen = false
-          victim.flash = 0
-          victim.speed = 0
-          this.kills++
-          this.say('Stalker abatido')
-          this.loot.push({
-            ...point(victim.x, victim.z),
-            corpse: true,
-            open: false,
-            parts: 2,
-            meds: 1,
-            guns: 1,
-            knives: 0,
-            ammo: 4,
-          })
-        }
-        break
-      }
+    const start = origin(a)
+    const target =
+      offset && !melee
+        ? aimSurface(
+            point(a.x + offset.x + this.look.x, a.z + offset.z + this.look.z),
+            this.enemies,
+          )
+        : { x: a.x + Math.sin(yaw), y: start.y, z: a.z + Math.cos(yaw) }
+    const { hit, end } = intersect(
+      start,
+      extend(start, target, melee ? 1.67 : pistol.reach),
+      this.enemies,
+      true,
+      melee,
+    )
+    if (hit) {
+      const victim = hit.actor
+      wound(victim, hit.zone, melee ? 38 : this.spec!.power!)
+      remember(victim, a, 'investigate')
+      this.hit = 0.2
+      if (!victim.hp) this.defeat(victim)
     }
-    if (!melee) this.traces.push({ a: { ...a }, b: end, time: 0.11, hostile: false })
+    if (!melee) this.traces.push({ a: start, b: end, time: 0.11, hostile: false })
+  }
+  private defeat(victim: Sentry) {
+    victim.seen = false
+    victim.flash = victim.speed = 0
+    this.kills++
+    this.say('Stalker down')
+    this.container(victim, true, {
+      parts: 2,
+      meds: 1,
+      guns: 1,
+      ammo: 4,
+      knives: 1,
+      cap: 1,
+      vest: 1,
+    })
+  }
+  private hostileAttack(e: Sentry) {
+    const a = this.hero,
+      start = origin(e),
+      center = origin(a)
+    // Continuous aim error changes the endpoint, never the chosen body zone.
+    const width = (injured(e, 'dominant') ? 0.9 : 0.26) / hitChance(dist(e, a), a.speed)
+    const lateral = (this.random() * 2 - 1) * width
+    const vertical = (this.random() + this.random() - 1) * 0.92 - 0.1
+    const yaw = Math.atan2(a.x - e.x, a.z - e.z)
+    const target = {
+      x: center.x + Math.cos(yaw) * lateral,
+      y: center.y + vertical,
+      z: center.z - Math.sin(yaw) * lateral,
+    }
+    const { hit, end } = intersect(start, extend(start, target, 10), [a])
+    this.traces.push({ a: start, b: end, time: 0.14, hostile: true })
+    if (!hit) return
+    if (wound(a, hit.zone, 32, protection(this.store, hit.zone), this.random)) {
+      this.damage = 0.48
+      this.say(labels[hit.zone] + ' hit · H for care')
+    } else this.say('Helmet blocked the hit')
   }
   private updateEnemy(e: Sentry, dt: number) {
+    if (e.hp > 0) {
+      bleed(e, dt)
+      if (!e.hp) this.defeat(e)
+    }
     if (e.hp <= 0) {
       e.fall = Math.min(1, e.fall + dt / 0.46)
       return
@@ -403,23 +460,10 @@ export class Raid {
       } else {
         face(e, a, dt)
         if (e.cd <= 0) {
-          e.cd = 1.32 + Math.random() * 0.42
+          e.cd = 1.32 + this.random() * 0.42
           e.flash = 0.11
           this.shot(e)
-          const hit = Math.random() < hitChance(d, a.speed)
-          const miss = (Math.random() < 0.5 ? -1 : 1) * (0.68 + Math.random() * 0.85)
-          this.traces.push({
-            a: point(e.x, e.z),
-            b: hit
-              ? point(a.x, a.z)
-              : point(a.x + Math.cos(e.yaw) * miss, a.z - Math.sin(e.yaw) * miss),
-            time: 0.14,
-            hostile: true,
-          })
-          if (hit) {
-            a.hp = Math.max(0, a.hp - 18)
-            this.damage = 0.48
-          }
+          this.hostileAttack(e)
         }
       }
       return
@@ -477,7 +521,7 @@ export class Raid {
     return Math.hypot(a.x - x, a.z - z)
   }
   tick(dt: number) {
-    if (this.mapOpen) return
+    if (this.done || this.panel || this.mapOpen) return
     this.time += dt
     const k = this.keys,
       a = this.hero
@@ -492,7 +536,7 @@ export class Raid {
           ? 2.15
           : pace.walk.speed
     const jumping = !!this.vault
-    const travel = jumping ? this.advanceVault(dt) : move(a, u + v, v - u, dt * speed)
+    const travel = jumping ? this.advanceVault(dt) : move(a, u + v, v - u, dt * speed * mobility(a))
     a.speed = dt > 0 ? travel / dt : 0
     this.sprinting = !jumping && run && travel > 0
     a.crouch += ((this.gait === 'crouch' ? 1 : 0) - a.crouch) * (1 - Math.exp(-14 * dt))
@@ -500,6 +544,7 @@ export class Raid {
     this.recoil = Math.max(0, this.recoil - dt * 0.46)
     this.moving = travel > 0
     if (!jumping) this.footfall(a, travel)
+    bleed(a, dt)
     this.damage -= dt
     this.hit -= dt
     a.flash -= dt
@@ -508,9 +553,7 @@ export class Raid {
     const reloading = this.reload > 0
     this.reload = Math.max(0, this.reload - dt)
     if (reloading && !this.reload) {
-      const count = Math.min(this.bag.ammo, 7 - this.mag)
-      this.mag += count
-      this.bag.ammo -= count
+      this.refill()
       this.sound(520, 0.09)
     }
     this.traces = this.traces.filter((t) => (t.time -= dt) > 0)

@@ -8,9 +8,9 @@ export function seeded(seed: number) {
 export const limit = 64
 export const terrain = 168
 export const exits = [
-  { x: 38, z: -38, name: 'El puente', code: '01' },
-  { x: -51, z: -51, name: 'La cantera', code: '02' },
-  { x: -48, z: 48, name: 'El aserradero', code: '03' },
+  { x: 38, z: -38, name: 'The Bridge', code: '01' },
+  { x: -51, z: -51, name: 'The Quarry', code: '02' },
+  { x: -48, z: 48, name: 'The Sawmill', code: '03' },
 ]
 export const houses = [
   point(-7, -1),
@@ -33,6 +33,30 @@ export const houses = [
   point(-52, 3),
   point(6, -47),
 ]
+// Walls, openings and windows are shared by navigation, sight and the renderer.
+export const shelters = [houses[1], houses[15]]
+export const insideShelter = (a: Point, p: Point) =>
+  Math.abs(a.x - p.x) < 3.5 && Math.abs(a.z - p.z) < 2.5
+export const shelterWalls = shelters.flatMap((p) => {
+  const wall = (dx: number, dz: number, w: number, d: number, window = false) => ({
+    x: p.x + dx,
+    z: p.z + dz,
+    w,
+    d,
+    window,
+    house: p,
+  })
+  return [
+    wall(0, -2.5, 3.55, 0.09),
+    ...[-1, 1].flatMap((side) => [
+      wall(side * 3.46, 0, 0.09, 2.5),
+      wall(side * 3.2, 2.5, 0.35, 0.09),
+      wall(side * 2.15, 2.5, 0.7, 0.09, true),
+      wall(side * 1.1, 2.5, 0.35, 0.09),
+    ]),
+  ]
+})
+export const caches = shelters.map((p) => point(p.x - 1.6, p.z - 0.85))
 export const cars = [
   point(1, -5.7),
   point(-12, 7),
@@ -91,6 +115,7 @@ export const patrols = [
   [3, -39, -9, -35],
   [50, 51, 55, 43],
   [-38, -47, -46, -52],
+  [-6, 48, -6, 50],
 ]
 export function road(x: number, z: number) {
   const ring = Math.abs(Math.hypot(x, z) - 39 + 1.6 * Math.sin(x * 0.18 + z * 0.13))
@@ -114,9 +139,12 @@ function addBlock(p: Point, w: number, d: number, low = false) {
     }
 }
 for (const p of houses) {
+  if (shelters.includes(p)) continue
   addBlock(p, 3.55, 2.58)
   addBlock(point(p.x, p.z + 3.3), 1.1, 0.78)
 }
+for (const wall of shelterWalls) addBlock(wall, wall.w, wall.d, wall.window)
+for (const p of caches) addBlock(p, 0.58, 0.41)
 for (const p of cars) addBlock(p, 1.05, 2.24)
 for (const p of boxes) addBlock(p, 0.58, 0.41)
 for (const p of rails) addBlock(p, 1.94, 0.09, true)
@@ -170,6 +198,7 @@ for (let i = 0; i < 4980; i++) {
   if (
     road(x, z) < 2.7 ||
     blocked(x, z, 1.35) ||
+    shelters.some((p) => Math.abs(p.x - x) < 4.9 && Math.abs(p.z - z) < 4.7) ||
     Math.hypot(x, z) < 5 ||
     exits.some((p) => dist(p, { x, z }) < 3.6) ||
     patrols.some(([a, b, c, d]) => Math.hypot(x - a, z - b) < 1.3 || Math.hypot(x - c, z - d) < 1.3)
@@ -246,4 +275,37 @@ export function route(a: Point, b: Point) {
     for (const n of neighbors(p)) add(n, p)
   }
   return []
+}
+
+export type Position = Point & { y: number }
+// Parametric entry into a box. A parallel segment must already lie in that slab.
+export function entry(a: Position, b: Position, c: Position, w: number, h: number, d: number) {
+  let first = 0,
+    last = 1
+  for (const axis of ['x', 'y', 'z'] as const) {
+    const delta = b[axis] - a[axis],
+      offset = c[axis] - a[axis]
+    const half = axis === 'x' ? w : axis === 'y' ? h : d
+    if (!delta) {
+      if (Math.abs(offset) > half) return Infinity
+      continue
+    }
+    first = Math.max(first, offset / delta - half / Math.abs(delta))
+    last = Math.min(last, offset / delta + half / Math.abs(delta))
+    if (first > last) return Infinity
+  }
+  return first
+}
+export function coverEntry(a: Position, b: Position, melee = false) {
+  let t = Infinity
+  for (let i = cell(Math.min(a.x, b.x)); i <= cell(Math.max(a.x, b.x)); i++)
+    for (let j = cell(Math.min(a.z, b.z)); j <= cell(Math.max(a.z, b.z)); j++) {
+      const row = cells.get(i * 200 + j)
+      if (!row) continue
+      for (const o of row) {
+        const h = o.low && !melee ? 0.45 : 4
+        t = Math.min(t, entry(a, b, { x: o.x, y: h, z: o.z }, o.w, h, o.d))
+      }
+    }
+  return t
 }

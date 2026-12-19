@@ -6,7 +6,8 @@
     "dev": "next dev -H 127.0.0.1 -p 3127",
     "build": "next build",
     "start": "next start -H 127.0.0.1 -p 3127",
-    "test": "node tools/check.mjs"
+    "test": "node tools/check.mjs",
+    "test:logic": "node --experimental-transform-types tools/inventory.mjs && node --experimental-transform-types tools/logic.mjs && node --experimental-transform-types tools/health.mjs && node --experimental-transform-types tools/vision.mjs"
   },
   "dependencies": {
     "@fontsource/barlow-condensed": "^5.3.1",

@@ -1,12 +1,44 @@
-export const names = {
-  guns: 'M1911',
-  knives: 'Cuchillo',
-  ammo: 'Munición',
-  meds: 'Botiquín',
-  parts: 'Piezas',
-}
-export type Item = keyof typeof names
+import { Backpack, Shield, HardHat, Bandage } from 'lucide-react'
+import type { Kind as Item } from './inventory'
 export function Art({ id }: { id: Item }) {
+  const Icon = (
+    {
+      cap: HardHat,
+      helm: HardHat,
+      bag: Backpack,
+      large: Backpack,
+      vest: Shield,
+      coat: Shield,
+      bandage: Bandage,
+    } as Partial<Record<Item, typeof Shield>>
+  )[id]
+  if (Icon) return <Icon className="art" aria-hidden />
+  if (id === 'shotgun')
+    return (
+      <svg className="art" viewBox="0 0 120 64" aria-hidden>
+        <g transform="rotate(-14 60 32)" stroke="#242924" strokeWidth="2">
+          <path fill="#956643" d="M5 22L39 26L56 22L63 35L46 37L43 50L34 48L35 35L5 43Z" />
+          <path fill="#777e7a" d="M36 21H115V31H95V36H38Z" />
+          <path fill="#be8448" d="M60 28H93V38H60Z" />
+          <path stroke="#e0e2d5" d="M39 23H112" />
+          <path stroke="#ffb443" d="M46 30H52" />
+        </g>
+      </svg>
+    )
+  if (id === 'pistol')
+    return (
+      <svg className="art" viewBox="0 0 120 64" aria-hidden>
+        <path
+          fill="#405356"
+          stroke="#90b2ad"
+          strokeWidth="2"
+          d="M15 12H105V30H55L44 55H19L27 29H15Z"
+        />
+        <path fill="#97aaa5" d="M16 13H104V21H16Z" />
+        <path stroke="#ffc275" strokeWidth="4" d="M31 38L42 38M29 45H40" />
+      </svg>
+    )
+  if (id === 'nine' || id === 'shells') id = 'ammo'
   return (
     <svg viewBox="0 0 120 64" className="art" aria-hidden>
       {id === 'guns' ? (

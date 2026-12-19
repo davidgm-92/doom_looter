@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { visible } from './vision'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { actor, Actor, Raid } from './raid'
@@ -14,6 +15,11 @@ import {
   trees,
   patrols,
   boxes,
+  caches,
+  shelters,
+  shelterWalls,
+  insideShelter,
+  dist,
   terrain,
   limit,
 } from './world'
@@ -349,7 +355,57 @@ export async function makeView(canvas: HTMLCanvasElement) {
   border.computeLineDistances()
   field.add(border)
   scene.add(key.target)
-  for (const p of houses) cover.push(cabin(field, p.x, p.z))
+  for (const p of houses) if (!shelters.includes(p)) cover.push(cabin(field, p.x, p.z))
+  const rooms = shelters.map((p) => {
+    const roof = new T.Group(),
+      upper = new T.Group()
+    field.add(roof, upper)
+    const { x, z } = p
+    shadow(field, x, z, 10, 8)
+    for (let i = 0; i < 14; i++)
+      box(field, x - 3.25 + i * 0.5, 0.014, z, 0.485, 0.055, 5, i % 2 ? '#69543f' : '#735d46')
+    for (const wall of shelterWalls.filter((w) => w.house === p)) {
+      const { x: wx, z: wz, w, d } = wall
+      box(field, wx, 0.17, wz, 2 * w, 0.34, 2 * d, '#504937')
+      const root = wx > x + 3 || wz > z + 2 ? upper : field
+      if (wall.window) {
+        box(root, wx, 0.62, wz, 2 * w, 0.56, 2 * d, '#856947')
+        box(root, wx, 0.9, wz, 2 * w, 0.09, 0.32, '#c89e66')
+        box(root, wx, 2.25, wz, 2 * w, 0.7, 2 * d, '#795b43')
+      } else {
+        box(root, wx, 1.47, wz, 2 * w, 2.26, 2 * d, '#826449')
+        for (let i = 0; i < 6; i++)
+          box(root, wx, 0.42 + 0.4 * i, wz, 2 * w + 0.018, 0.035, 2 * d + 0.018, '#5e4936')
+      }
+    }
+    for (const side of [-1, 1]) {
+      box(upper, x + 0.78 * side, 1.25, z + 2.5, 0.11, 2.5, 0.24, '#c29b61')
+      decorate(
+        roof,
+        new T.BoxGeometry(7.7, 0.2, 3.32),
+        x,
+        3.3,
+        z + 1.4 * side,
+        '#41494a',
+        side * 0.49,
+      )
+      for (let j = -3; j <= 3; j++)
+        decorate(
+          roof,
+          new T.BoxGeometry(0.045, 0.23, 3.34),
+          x + j,
+          3.32,
+          z + 1.4 * side,
+          '#666959',
+          side * 0.49,
+        )
+    }
+    box(upper, x, 2.47, z + 2.5, 1.6, 0.24, 0.25, '#553e2d')
+    box(roof, x, 4.1, z, 7.85, 0.22, 0.28, '#363e3d')
+    box(roof, x + 2.2, 3.72, z - 0.8, 0.58, 1.6, 0.6, '#735142')
+    box(roof, x + 2.2, 4.56, z - 0.8, 0.78, 0.15, 0.8, '#413e39')
+    return { p, roof, upper }
+  })
   for (const p of cars) {
     cover.push(obj(field, 'familiar', p.x, p.z))
     shadow(field, p.x, p.z, 4, 7)
@@ -368,7 +424,8 @@ export async function makeView(canvas: HTMLCanvasElement) {
     for (let i = 0; i < n; i++) {
       const x = ox + (rand() - 0.5) * range,
         z = oz + (rand() - 0.5) * range
-      if (road(x, z) < 1.86 && root === field) continue
+      if (root === field && (road(x, z) < 1.86 || shelters.some((p) => insideShelter({ x, z }, p))))
+        continue
       const col = new T.Color(['#868257', '#4a593d', '#8c7449', '#677252', '#545034'][i % 5])
       const h = rand() * 0.42 + 0.11
       for (let j = 0; j < 7; j++) {
@@ -399,6 +456,7 @@ export async function makeView(canvas: HTMLCanvasElement) {
     for (let i = 0; i < n / 23; i++) {
       const x = ox + (rand() - 0.5) * range,
         z = oz + (rand() - 0.5) * range
+      if (root === field && shelters.some((p) => insideShelter({ x, z }, p))) continue
       const s = rand() * (road(x, z) < 2 ? 0.107 : 0.4) + 0.04
       decorate(
         root,
@@ -430,7 +488,7 @@ export async function makeView(canvas: HTMLCanvasElement) {
   })
   const player = person(field, 'viajero')
   const bots = Array.from({ length: patrols.length }, () => person(field, 'stalker'))
-  const crates = boxes.map(() => {
+  const crates = [...boxes, ...caches].map(() => {
     const m = obj(field, 'caja')
     const halo = flare(field, 0, 0.91, 0, 1.27, '#ffbb40')
     return { m, halo }
@@ -518,25 +576,39 @@ export async function makeView(canvas: HTMLCanvasElement) {
       return
     }
     const a = game.hero
-    player.sync(a, !!game.bag.guns, !!game.bag.knives)
-    bots.forEach((b, i) => b.sync(game.enemies[i]))
+    player.sync(a, !!game.weapon, !!game.knife)
+    bots.forEach((b, i) => {
+      const enemy = game.enemies[i]
+      b.group.visible = visible(a, enemy)
+      if (b.group.visible) b.sync(enemy)
+    })
+    for (const { p, roof, upper } of rooms) {
+      const cut =
+        insideShelter(a, p) ||
+        (dist(a, p) < 8 && p.x + p.z > a.x + a.z) ||
+        game.loot.some((l) => insideShelter(l, p) && game.seesLoot(l)) ||
+        game.enemies.some((e) => insideShelter(e, p) && visible(a, e))
+      if (roof.visible === cut) renderer.shadowMap.needsUpdate = true
+      roof.visible = !cut
+      upper.visible = !cut
+    }
     crates.forEach(({ m, halo }, i) => {
       const p = game.loot[i]
-      m.visible = !!p
-      halo.visible = !!p && !p.open
+      m.visible = !!p && game.seesLoot(p)
+      halo.visible = m.visible && !game.empty(p.area)
       if (!p) return
       m.position.set(p.x, -0.012, p.z)
-      m.scale.set(1, p.open ? 0.38 : 1, 1)
+      m.scale.set(1, game.empty(p.area) ? 0.38 : 1, 1)
       halo.position.set(p.x, 0.92, p.z)
     })
     shotLines.forEach((l, i) => {
       const p = game.traces[i]
-      l.visible = !!p
+      l.visible = !!p && (!p.hostile || visible(a, p.a))
       if (!p) return
       l.material.color.set(p.hostile ? 0xff6542 : 0xffe392)
       const attr = l.geometry.attributes.position
-      attr.setXYZ(0, p.a.x, 1.24, p.a.z)
-      attr.setXYZ(1, p.b.x, 1.24, p.b.z)
+      attr.setXYZ(0, p.a.x, p.a.y, p.a.z)
+      attr.setXYZ(1, p.b.x, p.b.y, p.b.z)
       attr.needsUpdate = true
     })
     for (const beacon of beacons) beacon.material.opacity = 0.35 + 0.1 * Math.sin(t * 4)

@@ -896,3 +896,253 @@ kbd {
     display: none;
   }
 }
+.manage,
+.lockerTop button,
+.refill button {
+  border: 1px solid #dfb6796b;
+  color: var(--gold);
+  background: #ffb4430a;
+  font: 12px var(--mono);
+  padding: 9px 12px;
+  border-radius: 3px;
+}
+.manage {
+  width: 100%;
+  margin: 8px 0 10px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+.locker {
+  --cell: clamp(43px, min(5.1vw, 8vh), 72px);
+  width: max-content;
+  max-width: none;
+  backdrop-filter: none;
+  background: linear-gradient(125deg, #1d2b24, #0c1311 75%);
+  padding: 22px;
+  user-select: none;
+  touch-action: none;
+}
+.lockerTop,
+.boards,
+.refill {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.lockerTop {
+  margin-bottom: 20px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 14px;
+}
+.lockerTop h2 {
+  margin: 0 auto 0 0;
+  font-size: 30px;
+}
+.boards {
+  align-items: flex-start;
+  gap: 20px;
+}
+.cells {
+  width: calc(var(--cell) * var(--cols));
+  height: calc(var(--cell) * var(--rows));
+  position: relative;
+  overflow: hidden;
+  background-color: #080e0c;
+  background-image:
+    linear-gradient(90deg, var(--line) 1px, transparent 1px),
+    linear-gradient(var(--line) 1px, transparent 1px);
+  background-size: var(--cell) var(--cell);
+  outline: 1px solid var(--line);
+}
+.gear,
+.piece,
+.preview {
+  border: 1px solid #849b8961;
+  border-radius: 3px;
+  background: linear-gradient(130deg, #36453e, #1b2420);
+  cursor: grab;
+}
+.piece,
+.preview {
+  position: absolute;
+  overflow: hidden;
+}
+.piece {
+  display: block;
+  font: 600 clamp(11px, 1vw, 15px)/1 var(--head);
+  color: #e7eadd;
+}
+.piece .art,
+.gear .art {
+  background: none;
+  border: 0;
+  color: #b9c9b9;
+  padding: 0;
+}
+.piece .art {
+  width: 75%;
+  height: calc(100% - 23px);
+  max-height: 68px;
+}
+.piece span {
+  display: block;
+}
+.piece b {
+  position: absolute;
+  top: 0;
+  right: 1px;
+  background: #0b1411da;
+  padding: 1px 3px;
+  color: var(--gold);
+  font: 10px var(--mono);
+}
+.gear {
+  width: 190px;
+  height: calc(var(--cell) * 1.32);
+  display: flex;
+  justify-content: flex-start;
+  padding: 5px 8px;
+  gap: 8px;
+  margin-bottom: 4px;
+  text-align: left;
+  color: #b6c4bb;
+  font: 10px var(--mono);
+}
+.gear strong {
+  display: block;
+  font: 600 17px var(--head);
+  color: #f5f2e7;
+}
+.piece:hover:not(:disabled),
+.gear:hover:not(:disabled) {
+  background: #354638;
+  border-color: var(--gold);
+}
+.moving {
+  opacity: 0.35;
+}
+.preview,
+.floating {
+  pointer-events: none;
+}
+.locker .valid,
+.locker .valid:hover {
+  border: 2px solid #83f8bc;
+  background: #45e8994d;
+}
+.locker .invalid,
+.locker .invalid:hover {
+  border: 2px solid #ff8061;
+  background: #fe594f55;
+}
+.readout,
+.floating {
+  background: #080f0d;
+  color: var(--gold);
+  padding: 10px 12px;
+  font: 12px var(--mono);
+}
+.readout {
+  margin-top: 14px;
+}
+.readout b {
+  color: #ff8061;
+  float: right;
+}
+.readout .good {
+  color: #83f8bc;
+}
+.floating {
+  position: fixed;
+  z-index: 7;
+  border: 1px solid var(--gold);
+}
+.locker p {
+  margin: 8px 0 0;
+  font: 11px var(--mono);
+}
+.refill {
+  margin-top: 14px;
+  gap: 6px;
+  font: 11px var(--mono);
+  color: #b6c4bb;
+  flex-wrap: wrap;
+  max-width: calc(14 * var(--cell) + 230px);
+}
+.refill button {
+  padding: 6px;
+  font-size: 11px;
+}
+@media (max-height: 620px) {
+  .item {
+    height: 50px;
+  }
+}
+@media (max-width: 900px) {
+  .locker {
+    --cell: 40px;
+    padding: 12px;
+  }
+  .boards {
+    gap: 9px;
+  }
+  .gear {
+    width: 154px;
+  }
+  .gear .art {
+    display: none;
+  }
+  .gear strong {
+    font-size: 15px;
+  }
+}
+.aid {
+  width: 680px;
+}
+.zone {
+  display: grid;
+  grid-template-columns: 1.45fr 1.15fr 1fr 1fr;
+  gap: 14px;
+  align-items: center;
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+  font: 12px var(--mono);
+}
+.zone strong {
+  font: 600 19px var(--head);
+  color: #e5eee7;
+}
+.zone small {
+  display: block;
+  color: inherit;
+  margin-top: 3px;
+}
+.zone .hp {
+  width: 100%;
+  margin: 4px 0;
+}
+.zone button {
+  border: 1px solid #ffc46380;
+  color: var(--gold);
+  padding: 10px 4px;
+  border-radius: 3px;
+}
+.bleeding,
+.crosshair.impaired {
+  color: #ff8962;
+}
+.crosshair.impaired {
+  border: 2px dashed #ff8962;
+}
+.crosshair.impaired:after {
+  content: 'ARM';
+  position: absolute;
+  left: 100%;
+  top: 50%;
+  margin: 5px 0 0 5px;
+}
+.sight {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}

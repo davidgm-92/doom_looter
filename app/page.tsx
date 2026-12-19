@@ -11,37 +11,48 @@ import {
   Footprints,
   Keyboard,
   MapPin,
-  Minus,
-  Plus,
-  Radio,
   Skull,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react'
-import { dist, initial, Kit, pack, point, Raid, Stock, subtract, sampleReticle } from './raid'
-import { line } from './world'
+import { dist, point, Raid, sampleReticle } from './raid'
+import { visible, sightFan } from './vision'
 import { SectorMap } from './sector-map'
 import { makeView } from './scene'
 import { loadShot, playShot, playStep } from './audio'
-import { Art, Item, names } from './items'
-
-const key = 'umbria.stash.1'
+import { Art } from './items'
+import { Aid } from './aid'
+import { injured, bleeding } from './health'
+import { Locker } from './locker'
+import {
+  saveKey,
+  migrate,
+  readStore,
+  settle,
+  slots,
+  defs,
+  describe,
+  worn,
+  total,
+  type Store,
+} from './inventory'
 type View = Awaited<ReturnType<typeof makeView>>
 const controls = [
-  ['W A S D', 'Moverse'],
-  ['Ratón', 'Orientar al personaje'],
-  ['Clic derecho', 'Mantener para apuntar'],
-  ['Clic izquierdo', 'Disparar'],
-  ['C', 'Agacharse o levantarse'],
-  ['Mayús', 'Mantener para esprintar'],
-  ['Espacio', 'Saltar una valla o un capó'],
-  ['R', 'Recargar'],
-  ['F', 'Usar cuchillo'],
-  ['H', 'Curarse'],
-  ['E', 'Recoger botín o registrar cadáver'],
-  ['M', 'Mapa y salidas'],
-  ['Esc', 'Pausa y controles'],
+  ['W A S D', 'Move'],
+  ['Mouse', 'Turn'],
+  ['Right click', 'Hold to aim'],
+  ['Left click', 'Attack'],
+  ['C', 'Toggle crouch'],
+  ['Shift', 'Hold to sprint'],
+  ['Space', 'Vault a fence or hood'],
+  ['R', 'Reload / Rotate held item'],
+  ['F', 'Knife'],
+  ['H', 'Field care'],
+  ['I', 'Inventory'],
+  ['E', 'Search a crate or corpse'],
+  ['M', 'Sector map and exits'],
+  ['Esc', 'Pause / Cancel move'],
 ]
 function Logo() {
   return (
@@ -60,8 +71,14 @@ function clock(t: number) {
 }
 function Hud({ g, v, cursor }: { g: Raid; v: View; cursor: { x: number; z: number } }) {
   const exit = g.exit
-  const a = g.hero,
-    b = g.bag
+  const fan = sightFan(g.hero)
+    .map((p) => {
+      const s = v.screen(p, 0.85)
+      return Math.round(s.x) + ',' + Math.round(s.z)
+    })
+    .join(' ')
+  const center = v.screen(g.hero, 0.85)
+  const a = g.hero
   const origin = v.screen(a, 1.3),
     target = v.screen(exit, 1.3),
     dx = target.x - innerWidth / 2,
@@ -80,15 +97,15 @@ function Hud({ g, v, cursor }: { g: Raid; v: View; cursor: { x: number; z: numbe
   const near = g.near,
     jump = g.jumpTarget
   const status = g.vault
-    ? 'Saltando · Arma guardada'
+    ? 'Vaulting · Weapon stowed'
     : g.reload > 0
-      ? 'Recargando…'
+      ? 'Reloading…'
       : near
         ? near.corpse
-          ? '[ E ]  Registrar cadáver'
-          : '[ E ]  Recoger botín'
+          ? '[ E ] Search corpse'
+          : '[ E ] Search crate'
         : jump
-          ? '[ Espacio ]  Saltar ' + (jump.kind === 'rail' ? 'valla' : 'capó')
+          ? '[ Space ] Vault ' + (jump.kind === 'rail' ? 'fence' : 'hood')
           : g.until > g.time
             ? g.message
             : ''
@@ -110,17 +127,27 @@ function Hud({ g, v, cursor }: { g: Raid; v: View; cursor: { x: number; z: numbe
       data-rise={a.rise.toFixed(2)}
       data-ready={!g.vault && g.cooldown <= 0 && g.reload === 0}
     >
+      <svg className="sight" width="100%" height="100%" aria-hidden>
+        <defs>
+          <mask id="unseen">
+            <rect width="100%" height="100%" fill="white" />
+            <polygon points={fan} fill="black" />
+            <circle cx={center.x} cy={center.z} r={innerHeight * 0.066} fill="black" />
+          </mask>
+        </defs>
+        <rect width="100%" height="100%" fill="#061012" opacity=".69" mask="url(#unseen)" />
+      </svg>
       <div className="blood" style={{ opacity: Math.max(g.damage * 2, a.hp < 35 ? 0.36 : 0) }} />
       <div className="location">
         <MapPin size={19} />
-        Bosque de Ceniza <span>{clock(g.time)}</span>
+        Ash Forest <span>{clock(g.time)}</span>
       </div>
       <div className="tips">
-        <kbd>M</kbd> Mapa <kbd>ESC</kbd> Pausa y controles
+        <kbd>M</kbd> Map <kbd>I</kbd> Inventory <kbd>H</kbd> Care <kbd>ESC</kbd> Pause
       </div>
       <div className="legend">
-        <kbd>WASD</kbd> Mover <kbd>C</kbd> Agacharse <kbd>Mayús</kbd> Esprintar <kbd>E</kbd> Botín{' '}
-        <kbd>Der.</kbd> Apuntar <kbd>Izq.</kbd> Disparar
+        <kbd>WASD</kbd> Move <kbd>C</kbd> Crouch <kbd>Shift</kbd> Sprint <kbd>E</kbd> Search{' '}
+        <kbd>RMB</kbd> Aim <kbd>LMB</kbd> Attack
       </div>
       {!g.inside && (
         <div
@@ -140,13 +167,13 @@ function Hud({ g, v, cursor }: { g: Raid; v: View; cursor: { x: number; z: numbe
         </div>
       )}
       {g.loot.map((p, i) => {
-        if (p.open || dist(a, p) > 9) return null
+        if (g.empty(p.area) || dist(a, p) > 9 || !g.seesLoot(p)) return null
         const s = v.screen(p, p.corpse ? 1.06 : 1.39)
         const Icon = p.corpse ? Skull : Box
         return <Icon className="tag" size={18} key={i} style={{ left: s.x, top: s.z }} />
       })}
       {g.enemies.map((e, i) => {
-        if (e.hp <= 0 || dist(e, a) > 12 || !line(e, a)) return null
+        if (e.hp <= 0 || dist(e, a) > 12 || !visible(a, e)) return null
         const s = v.screen(e, 2.24)
         return (
           <div key={i} className="enemy" style={{ left: s.x, top: s.z }}>
@@ -158,12 +185,12 @@ function Hud({ g, v, cursor }: { g: Raid; v: View; cursor: { x: number; z: numbe
       <div className="vitals">
         <div>
           <Cross size={18} fill="currentColor" />
-          {a.hp}
-          <span>/ 100</span>
+          {Math.ceil(a.hp)}
+          <span>/ 100 Blood</span>
           {!g.vault && g.gait !== 'walk' && (
             <span className={'posture ' + g.gait}>
               <Footprints size={15} />
-              {g.sprinting ? 'Esprint' : 'Agachado'}
+              {g.sprinting ? 'Sprint' : 'Crouched'}
             </span>
           )}
         </div>
@@ -171,17 +198,20 @@ function Hud({ g, v, cursor }: { g: Raid; v: View; cursor: { x: number; z: numbe
           <i style={{ width: a.hp + '%' }} />
         </div>
         <small>
-          H &nbsp; Curas ×{b.meds} &nbsp; · &nbsp; Piezas ×{b.parts}
+          <b className={bleeding(a) ? 'bleeding' : ''}>
+            {bleeding(a) ? 'H · Bleeding' : 'H · Field care'}
+          </b>{' '}
+          · Parts ×{total(g.store, 'parts')}
         </small>
       </div>
       <div className="rounds">
-        <b>{b.guns ? 'M1911' : b.knives ? 'Cuchillo' : 'Sin arma'}</b>
-        <strong>{count(g.mag)}</strong> / {count(b.ammo)}
-        <small>R &nbsp; Recargar &nbsp; · &nbsp; F &nbsp; Cuchillo</small>
+        <b>{g.spec?.name ?? (g.knife ? 'Knife' : 'Unarmed')}</b>
+        <strong>{count(g.mag)}</strong> / {count(g.reserve)}
+        <small>{g.spec?.supply && defs[g.spec.supply].name} · R Reload · F Knife</small>
       </div>
       {g.inside ? (
         <div className="prompt extracting">
-          Extrayendo · {Math.ceil((1 - g.progress) * 3)} s
+          Extracting · {Math.ceil((1 - g.progress) * 3)} s
           <div className="hp">
             <i style={{ width: g.progress * 100 + '%' }} />
           </div>
@@ -191,7 +221,9 @@ function Hud({ g, v, cursor }: { g: Raid; v: View; cursor: { x: number; z: numbe
       ) : null}
       <div
         hidden={!!g.vault}
-        className={'crosshair ' + (g.hit > 0 ? 'hit' : '')}
+        className={
+          'crosshair ' + (injured(a, 'dominant') ? 'impaired ' : '') + (g.hit > 0 ? 'hit' : '')
+        }
         style={{ left: cursor.x, top: cursor.z, width: g.spread * 2, height: g.spread * 2 }}
       >
         <i />
@@ -200,7 +232,7 @@ function Hud({ g, v, cursor }: { g: Raid; v: View; cursor: { x: number; z: numbe
         <i />
         <b />
       </div>
-      {g.held && !g.sprinting && !g.vault && !!b.guns && (
+      {g.held && !g.sprinting && !g.vault && !!g.weapon && (
         <span
           className="range"
           style={{ left: Math.max(32, Math.min(innerWidth - 32, cursor.x)), top: rangeTop }}
@@ -217,11 +249,11 @@ export default function Game() {
     game = useRef<Raid | null>(null)
   const [loaded, setLoaded] = useState(false),
     [error, setError] = useState('')
-  const [stock, setStock] = useState(initial),
-    [kit, setKit] = useState<Kit>(pack(initial))
+  const [stock, setStock] = useState<Store>(() => migrate())
   const [stash, setStash] = useState(false),
     [help, setHelp] = useState(false),
     [muted, setMuted] = useState(false)
+  const [unsaved, setUnsaved] = useState(false)
   const [result, setResult] = useState<Raid | null>(null)
   const [, redraw] = useState(0)
   const pause = useRef(false),
@@ -230,21 +262,21 @@ export default function Game() {
     silent = useRef(false)
   const cursor = useRef(point(0, 0))
   const g = game.current
-  function persist(s: Stock, nextKit = pack(s)) {
+  function persist(s: Store) {
     try {
-      localStorage.setItem(key, JSON.stringify(s))
+      localStorage.setItem(saveKey, JSON.stringify(s))
     } catch {
-      setError('Activa el almacenamiento local para guardar el alijo.')
+      setError('Could not save your stash. Check browser storage.')
       return false
     }
     setStock(s)
-    setKit(nextKit)
+    setError('')
     return true
   }
-  function restock(id: 'ammo' | 'knives' | 'guns') {
-    const updated = { ...stock, [id]: stock[id] + (id === 'ammo' ? 14 : 1) }
-    // Only auto-equip an item that was out of stock. Keep the rest of the loadout.
-    persist(updated, stock[id] === 0 ? { ...kit, [id]: pack(updated)[id] } : kit)
+  function closePanel() {
+    if (game.current) game.current.panel = null
+    setStash(false)
+    redraw((n) => n + 1)
   }
   function sound(freq: number, dur: number, noise = false) {
     const ctx = audio.current
@@ -288,13 +320,13 @@ export default function Game() {
     redraw((n) => n + 1)
   }
   function start() {
-    if (!loaded || game.current || !persist(subtract(stock, kit))) return
+    if (!loaded || game.current || !persist(settle(stock, false))) return
     if (window.AudioContext) audio.current ??= new AudioContext()
     sound(188, 0.23)
     cursor.current = point(innerWidth / 2, innerHeight * 0.32)
     void audio.current?.resume()
     game.current = new Raid(
-      kit,
+      stock,
       sound,
       (source) => {
         if (silent.current || !audio.current || !game.current) return
@@ -313,15 +345,14 @@ export default function Game() {
       frame = 0,
       last = 0
     try {
-      const s: Stock = JSON.parse(localStorage.getItem(key) || 'null') || initial
-      setStock(s)
-      setKit(pack(s))
+      const s = readStore(localStorage)
+      persist(s)
     } catch {
-      setError('No se pudo leer el alijo local.')
+      setError('Could not read the local stash. Your existing save is unchanged.')
     }
     const updateAim = (dt = 0) => {
       const r = game.current
-      if (!r || r.mapOpen) return
+      if (!r || r.panel || r.mapOpen) return
       if (view.current) r.aimAt(view.current.cursorOffset(cursor.current.x, cursor.current.z), dt)
     }
     const draw = (now: number) => {
@@ -329,8 +360,8 @@ export default function Game() {
         v = view.current!
       const dt = Math.min(0.09, (now - last) / 1000)
       frame = requestAnimationFrame(draw)
-      if ((!r && dt < 1 / 30) || pause.current || r?.mapOpen) {
-        if (pause.current || r?.mapOpen) last = now
+      if ((!r && dt < 1 / 30) || pause.current || r?.mapOpen || r?.panel) {
+        if (pause.current || r?.mapOpen || r?.panel) last = now
         return
       }
       last = now
@@ -338,17 +369,7 @@ export default function Game() {
         updateAim(dt)
         r.tick(dt)
         if (r.done) {
-          if (r.hero.hp) {
-            const s: Stock = JSON.parse(localStorage.getItem(key)!)
-            persist({
-              guns: s.guns + r.bag.guns,
-              knives: s.knives + r.bag.knives,
-              ammo: s.ammo + r.bag.ammo + r.mag,
-              meds: s.meds + r.bag.meds,
-              parts: s.parts + r.bag.parts,
-              wins: s.wins + 1,
-            })
-          }
+          if (r.hero.hp) setUnsaved(!persist(settle(r.store, true)))
           sound(r.hero.hp ? 640 : 76, 0.66)
           setResult(r)
           game.current = null
@@ -360,7 +381,7 @@ export default function Game() {
     Promise.all([
       makeView(canvas.current!),
       loadShot().catch((e) => {
-        console.warn('Audio de reserva', e)
+        console.warn('Fallback audio', e)
         return null
       }),
     ])
@@ -374,15 +395,16 @@ export default function Game() {
       })
       .catch((e) => {
         console.error(e)
-        if (active) setError('No se pudo iniciar Three.js. Comprueba WebGL 2 y vuelve a cargar.')
+        if (active) setError('Could not start Three.js. Check WebGL 2 and reload.')
       })
     const move = (e: MouseEvent) => {
+      if (game.current?.panel || game.current?.mapOpen || pause.current) return
       cursor.current = point(e.clientX, e.clientY)
       updateAim()
     }
     const down = (e: MouseEvent) => {
       const r = game.current
-      if (!r || r.mapOpen || pause.current || e.target !== canvas.current) return
+      if (!r || r.panel || r.mapOpen || pause.current || e.target !== canvas.current) return
       move(e)
       if (e.button === 2) r.held = true
       if (!e.button && view.current) {
@@ -398,6 +420,13 @@ export default function Game() {
       }
     }
     const keydown = (e: KeyboardEvent) => {
+      if (
+        game.current?.panel === 'health' &&
+        (e.code === 'KeyH' || e.code === 'Escape') &&
+        !e.repeat
+      )
+        return closePanel()
+      if (document.querySelector('.locker') || game.current?.panel) return
       if (e.code === 'Space' && game.current && !game.current.mapOpen && !pause.current)
         e.preventDefault()
       if (e.repeat) return
@@ -413,11 +442,12 @@ export default function Game() {
       if (game.current && !pause.current) {
         game.current.keys.add(e.code)
         game.current.press(e.code)
+        if (game.current.panel) redraw((n) => n + 1)
       }
     }
     const keyup = (e: KeyboardEvent) => game.current?.keys.delete(e.code)
     const blur = () => {
-      if (game.current) toggleHelp(true)
+      if (game.current && !game.current.panel) toggleHelp(true)
     }
     window.addEventListener('keydown', keydown)
     window.addEventListener('keyup', keyup)
@@ -445,13 +475,13 @@ export default function Game() {
         <>
           <header>
             <Logo />
-            <div className="divider" /> <span>Base de operaciones</span>
+            <div className="divider" /> <span>Operations base</span>
             <div className="actions">
               <small>
                 <i /> Local
               </small>
               <button
-                aria-label="Sonido"
+                aria-label="Sound"
                 onClick={() => {
                   silent.current = !muted
                   setMuted(!muted)
@@ -460,7 +490,7 @@ export default function Game() {
                 {muted ? <VolumeX /> : <Volume2 />}
               </button>
               <button onClick={() => toggleHelp(true)}>
-                <Keyboard /> Controles
+                <Keyboard /> Controls
               </button>
             </div>
           </header>
@@ -469,109 +499,44 @@ export default function Game() {
               <div className="eyebrow">
                 <MapPin size={17} /> Sector 01 <i />
               </div>
-              <h1>Bosque de Ceniza</h1>
-              <p>Recoge suministros y alcanza la zona de extracción.</p>
+              <h1>Ash Forest</h1>
+              <p>Gather supplies and reach an extraction point.</p>
             </div>
             <aside>
-              <nav>
-                <button className={!stash ? 'selected' : ''} onClick={() => setStash(false)}>
-                  <Backpack />
-                  Equipo
-                </button>
-                <button className={stash ? 'selected' : ''} onClick={() => setStash(true)}>
-                  <Box />
-                  Alijo
-                </button>
-              </nav>
               <div className="content">
                 <div className="sub">
-                  <span>{stash ? 'Reservas en base' : 'Equipo de salida'}</span>
-                  <span>{stash ? 'Total' : 'Cantidad'}</span>
+                  Loadout <span>Extractions · {stock.wins}</span>
                 </div>
-                {(Object.keys(names) as Item[])
-                  .filter((id) => stash || id !== 'parts')
-                  .map((id) => {
-                    const equipped = id === 'parts' ? 0 : kit[id]
-                    const adjustable = id === 'ammo' || id === 'meds'
-                    const change = (n: number) => setKit({ ...kit, [id]: equipped + n })
-                    return (
-                      <div key={id} className="item">
-                        <Art id={id} />
-                        <div>
-                          <b>{names[id]}</b>
-                          <small>
-                            {stash
-                              ? id === 'parts'
-                                ? 'Material recuperado'
-                                : 'Disponible'
-                              : id === 'guns'
-                                ? 'Pistola'
-                                : id === 'knives'
-                                  ? 'Cuerpo a cuerpo'
-                                  : stock[id] + ' en alijo'}
-                          </small>
-                        </div>
-                        {stash ? (
-                          <div className="reserve">
-                            {(id === 'ammo' ||
-                              id === 'knives' ||
-                              (id === 'guns' && !stock.guns)) && (
-                              <button
-                                aria-label={
-                                  id === 'ammo'
-                                    ? 'Añadir 14 balas al alijo'
-                                    : id === 'knives'
-                                      ? 'Añadir un cuchillo al alijo'
-                                      : 'Añadir una M1911 al alijo'
-                                }
-                                onClick={() => restock(id)}
-                              >
-                                <Plus /> {id === 'ammo' ? '14 balas' : '1'}
-                              </button>
-                            )}
-                            <strong aria-live="polite">{count(stock[id])}</strong>
-                          </div>
-                        ) : adjustable ? (
-                          <div className="step">
-                            <button
-                              aria-label={'Quitar ' + names[id]}
-                              disabled={!equipped}
-                              onClick={() => change(-1)}
-                            >
-                              <Minus />
-                            </button>
-                            {count(equipped)}
-                            <button
-                              aria-label={'Añadir ' + names[id]}
-                              disabled={equipped >= Math.min(stock[id], id === 'ammo' ? 21 : 4)}
-                              onClick={() => change(1)}
-                            >
-                              <Plus />
-                            </button>
-                          </div>
-                        ) : equipped ? (
-                          <span className="equipped">
-                            <Check size={15} /> Equipado
-                          </span>
-                        ) : (
-                          <small>Agotado</small>
-                        )}
+                {slots.map((slot) => {
+                  const p = worn(stock, slot)
+                  return (
+                    <div key={slot} className="item">
+                      {p ? <Art id={p.kind} /> : <Box className="art" />}
+                      <div>
+                        <b>{p ? defs[p.kind].name : slot}</b>
+                        <small>
+                          {p ? describe(p) : 'Empty'}
+                          {p && defs[p.kind].supply
+                            ? ' + ' + total(stock, defs[p.kind].supply!) + ' carried'
+                            : ''}
+                        </small>
                       </div>
-                    )
-                  })}
-                {stash ? (
-                  <div className="stats">
-                    <Radio size={16} /> Extracciones completadas <b>{stock.wins}</b>
-                  </div>
-                ) : (
-                  <>
-                    <p className="hint">Si mueres o abandonas, pierdes lo que llevas.</p>
-                    <button className="enter" onClick={start} disabled={!loaded || !!error}>
-                      {loaded ? 'Iniciar incursión' : 'Preparando sector…'}
-                      <ArrowRight />
-                    </button>
-                  </>
-                )}
+                      <span className="equipped">{slot}</span>
+                    </div>
+                  )
+                })}
+                <button
+                  className="manage"
+                  onClick={() => setStash(true)}
+                  disabled={!loaded || !!error}
+                >
+                  <Backpack />
+                  Stash & equipment <ChevronRight />
+                </button>
+                <p className="hint">Death or leaving the raid costs all carried gear.</p>
+                <button className="enter" onClick={start} disabled={!loaded || !!error}>
+                  {loaded ? 'Start raid' : 'Preparing sector…'} <ArrowRight />
+                </button>
               </div>
             </aside>
           </section>
@@ -579,34 +544,65 @@ export default function Game() {
       ) : (
         <Hud g={g} v={view.current!} cursor={cursor.current} />
       )}
+      {g?.panel === 'health' ? (
+        <Aid game={g} close={closePanel} />
+      ) : (
+        (stash || g?.panel) && (
+          <Locker
+            source={g?.panel ?? 'base'}
+            corpse={g?.near?.corpse}
+            store={g?.store ?? stock}
+            change={(s) => {
+              if (g) {
+                g.store = s
+                redraw((n) => n + 1)
+              } else persist(s)
+            }}
+            close={closePanel}
+          />
+        )
+      )}
       {g?.mapOpen && <SectorMap raid={g} close={toggleMap} />}
       {result && (
         <div className="overlay">
           <article className={result.hero.hp ? '' : 'lost'}>
             {result.hero.hp ? <Check /> : <Skull />}
-            <h2>{result.hero.hp ? 'Extracción completa' : 'Has muerto'}</h2>
+            <h2>{result.hero.hp ? 'Extraction complete' : 'You died'}</h2>
             <p>
-              {result.hero.hp
-                ? 'El equipo y el botín están en tu alijo.'
-                : 'Has perdido el equipo y el botín de la incursión.'}
+              {unsaved
+                ? 'Loot is still in memory. Retry saving before closing this page.'
+                : result.hero.hp
+                  ? 'Your loadout and loot are back at base.'
+                  : 'You lost your carried gear and loot.'}
             </p>
-            <div className="stats">
-              {clock(result.time)} · {result.kills} bajas · {result.hero.hp ? result.bag.parts : 0}{' '}
-              piezas guardadas
-            </div>
-            <button className="enter" onClick={() => setResult(null)}>
-              Volver a la base <ChevronRight />
-            </button>
+            {!unsaved && (
+              <div className="stats">
+                {clock(result.time)} · {result.kills} kills ·{' '}
+                {result.hero.hp ? total(result.store, 'parts') : 0} parts saved
+              </div>
+            )}
+            {unsaved ? (
+              <button
+                className="enter"
+                onClick={() => setUnsaved(!persist(settle(result.store, true)))}
+              >
+                Retry save
+              </button>
+            ) : (
+              <button className="enter" onClick={() => setResult(null)}>
+                Return to base <ChevronRight />
+              </button>
+            )}
           </article>
         </div>
       )}
       {help && (
         <div className="overlay">
           <article>
-            <button aria-label="Cerrar" className="close" onClick={() => toggleHelp(false)}>
+            <button aria-label="Close" className="close" onClick={() => toggleHelp(false)}>
               <X />
             </button>
-            <h2>{g ? 'Pausa' : 'Controles'}</h2>
+            <h2>{g ? 'Paused' : 'Controls'}</h2>
             {controls.map(([k, a]) => (
               <div key={k} className="key">
                 <kbd>{k}</kbd>
@@ -614,11 +610,12 @@ export default function Game() {
               </div>
             ))}
             <p>
-              La retícula se cierra al apuntar sin moverte. Sigue la flecha verde y permanece 3 s en
-              el círculo para salir.
+              Turn toward loot to reveal it. Stand still and hold right click to focus. Press E at
+              the amber crate and drag loot to your pack. Follow the green arrow and stay inside the
+              exit for 3 seconds.
             </p>
             <button className="enter" onClick={() => toggleHelp(false)}>
-              {g ? 'Continuar' : 'Entendido'}
+              {g ? 'Resume' : 'Got it'}
               <ArrowRight />
             </button>
             {g && (
@@ -631,7 +628,7 @@ export default function Game() {
                   }
                 }}
               >
-                Abandonar y perder equipo
+                Leave and lose gear
               </button>
             )}
           </article>

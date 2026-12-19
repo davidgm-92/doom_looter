@@ -1,30 +1,20 @@
 // Node 24, run with --experimental-transform-types.
+import { migrate, total, moveItem, at } from '../app/inventory.ts'
 import assert from 'node:assert/strict'
-import {
-  Raid,
-  dist,
-  initial,
-  pack,
-  point,
-  sees,
-  hears,
-  sampleReticle,
-  hitChance,
-  pace,
-} from '../app/raid.ts'
+import { Raid, dist, point, sees, hears, sampleReticle, hitChance, pace } from '../app/raid.ts'
 import { legPose, posture, link, ankleHeight, viewHalfHeight } from '../app/pose.ts'
 import { exits, line, route, boxes, seeded, walkable } from '../app/world.ts'
 import { OrthographicCamera, Vector3 } from 'three'
 
-const fresh = () => new Raid(pack(initial), () => {})
+const fresh = () => new Raid(migrate(), () => {}, undefined, undefined, seeded(71))
 const patrol = fresh()
 const turns = new Set()
 for (let i = 0; i < 1200; i++) {
   patrol.tick(0.05)
   for (const e of patrol.enemies) if (e.back) turns.add(e)
 }
-assert.equal(patrol.enemies.length, 14)
-assert.equal(turns.size, 14)
+assert.equal(patrol.enemies.length, 15)
+assert.equal(turns.size, 15)
 assert.ok(patrol.enemies.every((e) => e.mode === 'patrol'))
 assert.equal(line(point(-7, -5), point(-7, 4)), false)
 assert.equal(line(point(0, 0), point(0, 3)), true)
@@ -51,7 +41,13 @@ assert.equal(game.kills, 1)
 assert.ok(game.near)
 game.press('KeyE')
 game.press('KeyE')
-assert.equal(game.bag.parts, 2)
+const corpse = game.near.area
+assert.equal(game.panel, corpse)
+assert.equal(total(game.store, 'parts', corpse), 2)
+const parts = game.store.items.find((p) => p.area === corpse && p.kind === 'parts')
+game.store = moveItem(game.store, parts.id, at('pack', 0, 2))
+assert.equal(total(game.store, 'parts'), 2)
+assert.equal(total(game.store, 'guns', corpse), 1)
 const evac = fresh()
 Object.assign(evac.hero, exits[0])
 for (let i = 0; i < 20; i++) evac.tick(0.05)
@@ -65,6 +61,7 @@ console.log(
 
 for (const dt of [1 / 60, 1 / 144, 0.09, 0.047]) {
   const g = fresh()
+  g.enemies = [] // Isolate timing from lethal attacks.
   for (let n = 0; n < 3; n++) {
     g.attack()
     assert.equal(g.mag, 6)
@@ -73,7 +70,7 @@ for (const dt of [1 / 60, 1 / 144, 0.09, 0.047]) {
     for (let i = 0; i < Math.ceil(1.3 / dt); i++) g.tick(dt)
     assert.equal(g.reload, 0)
     assert.equal(g.mag, 7)
-    assert.equal(g.bag.ammo, 6 - n)
+    assert.equal(g.reserve, 6 - n)
     g.press('KeyF')
     assert.ok(g.hero.slash > 0)
     for (let i = 0; i < Math.ceil(0.6 / dt); i++) g.tick(dt)
@@ -82,7 +79,7 @@ for (const dt of [1 / 60, 1 / 144, 0.09, 0.047]) {
 const fence = fresh()
 Object.assign(fence.hero, point(-4, 5))
 const guard = fence.enemies[0]
-Object.assign(guard, point(-4, 7))
+Object.assign(guard, point(-4, 7), { yaw: Math.PI })
 assert.ok(line(fence.hero, guard))
 fence.held = true
 fence.aim = 1
@@ -220,7 +217,7 @@ for (const [width, height] of [
     const jitter = sampleReticle(radius, rng)
     const target = offset(mx + jitter.x, my + jitter.z)
     shot.cooldown = 0
-    shot.mag = 1
+    shot.weapon.loaded = 1
     shot.attack(false, target)
     const { b } = shot.traces.pop()
     const t = Math.hypot(target.x + shot.look.x, target.z + shot.look.z) / Math.hypot(b.x, b.z)
@@ -285,7 +282,8 @@ for (const speed of [0, 1.9, 4, 6.8]) {
       const legs = [-1, 1].map((side) => legPose(a, pose, side))
       for (const l of legs) {
         assert.ok(
-          Math.abs(Math.hypot(l.x - l.kneeX, pose.hipY - l.kneeY, pose.hipZ - l.kneeZ) - link) < 1e-5,
+          Math.abs(Math.hypot(l.x - l.kneeX, pose.hipY - l.kneeY, pose.hipZ - l.kneeZ) - link) <
+            1e-5,
         )
         assert.ok(
           Math.abs(Math.hypot(l.ankleX - l.kneeX, l.ankleY - l.kneeY, l.ankleZ - l.kneeZ) - link) <
