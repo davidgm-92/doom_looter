@@ -192,6 +192,11 @@ export class Raid {
   get knife() {
     return worn(this.store, 'Blade')
   }
+  changeInventory(next: Store) {
+    if (this.weapon?.id !== worn(next, 'Weapon')?.id) this.reload = 0
+    this.store = next
+    this.until = 0
+  }
   private refill() {
     const weapon = this.weapon,
       d = this.spec
@@ -327,16 +332,19 @@ export class Raid {
       return
     }
     if (code === 'KeyC') this.crouched = !this.crouched
-    if (code === 'KeyH' || code === 'KeyI' || (code === 'KeyE' && this.near)) {
-      this.panel = code === 'KeyH' ? 'health' : code === 'KeyI' ? 'pack' : this.near.area
+    if (code === 'KeyH' || code === 'KeyI' || code === 'KeyE') {
+      const container = code === 'KeyH' ? undefined : this.near
+      if (code === 'KeyE' && !container) return
+      this.panel = code === 'KeyH' ? 'health' : (container?.area ?? 'pack')
       this.held = false
       this.keys.clear()
-      this.aim = this.reload = 0
+      this.aim = 0
       this.sound(780, 0.15)
     }
     if (code === 'KeyF') this.attack(true)
     if (code === 'KeyR' && this.spec && this.reload <= 0 && this.mag < this.spec.capacity!) {
-      if (!this.reserve) return this.say('No matching ammo in pack')
+      if (!this.reserve)
+        return this.say('No spare ' + defs[this.spec.supply!].name + ' · ' + this.mag + ' loaded')
       this.reload = 1.25
       this.sound(386, 0.09)
     }
@@ -363,7 +371,10 @@ export class Raid {
     const a = this.hero
     if (melee && !this.knife) return this.say('No knife equipped')
     if (!melee && !this.weapon) return this.say('No weapon equipped')
-    if (!melee && !this.mag) return this.say(this.reserve ? 'R · Reload' : 'No matching ammo')
+    if (!melee && !this.mag)
+      return this.say(
+        this.reserve ? 'R · Reload' : 'Pack empty of ' + defs[this.spec!.supply!].name,
+      )
     this.cooldown = melee ? 0.54 : this.weapon?.kind === 'shotgun' ? 0.68 : 0.26
     const yaw =
       offset && !melee ? Math.atan2(offset.x + this.look.x, offset.z + this.look.z) : a.yaw

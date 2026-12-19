@@ -11,6 +11,8 @@ import {
   worn,
   moveItem,
   dimensions,
+  prepare,
+  take,
   resupply,
   add,
 } from '../app/inventory.ts'
@@ -104,16 +106,142 @@ assert.equal(total(returned, 'parts'), 2)
 assert.ok(!returned.items.some((p) => p.area.startsWith('loot:')))
 assert.deepEqual(settle(g.store, false).items, settle(migrate(), false).items)
 const full = { items: [], pages: 1, next: 1, wins: 0 }
-for (let i = 0; i < 56; i++) assert.ok(add(full, 'ammo', 'stash:0'))
+for (let i = 0; i < 56; i++) assert.ok(add(full, 'ammo', 'stash:0', 99))
 assert.equal(resupply(full, 'ammo'), undefined)
 console.log('OK · Migration, full grids, rotation, gear, ammo, containers, survival and loss')
 
-// Long mixed sequences preserve every ID, quantity and load, including rejected swaps.
+full.items[0].qty = 97
+assert.equal(resupply(full, 'ammo', 3), undefined)
+assert.equal(full.items[0].qty, 97)
+assert.equal(resupply(full, 'ammo', 2).items[0].qty, 99)
+const blank = () => ({ items: [], pages: 1, next: 1, wins: 0 })
+const count = (store, kind) => store.items.reduce((n, p) => n + (p.kind === kind ? p.qty : 0), 0)
+const roundTrip = (store) =>
+  readStore({ getItem: (key) => (key === saveKey ? JSON.stringify(store) : null) })
+for (const [kind, max] of Object.entries({
+  ammo: 99,
+  nine: 99,
+  shells: 99,
+  meds: 10,
+  bandage: 10,
+})) {
+  const board = blank()
+  assert.ok(add(board, kind, 'pack', max - 1))
+  assert.ok(add(board, kind, 'loot:0', 3))
+  const [dest, src] = board.items
+  const snapshot = structuredClone(board)
+  const merged = moveItem(board, src.id, at('pack', kind === 'meds' ? 1 : 0, 0, true))
+  assert.deepEqual(board, snapshot)
+  assert.deepEqual(merged.items, [
+    { ...dest, qty: max },
+    { ...src, qty: 2 },
+  ])
+  assert.equal(moveItem(merged, src.id, dest), undefined)
+  assert.equal(take(merged, kind, max + 1), false)
+  assert.ok(take(merged, kind, 2))
+  const complete = moveItem(merged, src.id, dest)
+  assert.deepEqual(complete.items, [{ ...dest, qty: max }])
+  assert.deepEqual(roundTrip(settle(complete, true)).items, complete.items)
+  const oversized = blank()
+  assert.ok(add(oversized, kind, 'pack'))
+  oversized.items[0].qty = max * 2 + 1
+  const split = roundTrip(oversized)
+  assert.deepEqual(
+    split.items.map((p) => p.qty),
+    [max, max, 1],
+  )
+  assert.deepEqual(roundTrip(split), split)
+}
+const crowded = structuredClone(full)
+crowded.items[0].qty = 125
+const overflow = roundTrip(crowded)
+assert.equal(overflow.pages, 2)
+assert.equal(count(overflow, 'ammo'), count(crowded, 'ammo'))
+assert.deepEqual(roundTrip(overflow), overflow)
+for (const kind of Object.keys(defs)) {
+  const store = blank()
+  assert.ok(add(store, kind, 'pack'))
+  assert.ok(add(store, kind, 'stash:0'))
+  if (!defs[kind].stack) assert.equal(moveItem(store, 2, store.items[0]), undefined)
+  for (const other of ['ammo', 'nine', 'shells', 'meds', 'bandage'].filter((k) => k !== kind)) {
+    assert.ok(add(store, other, 'loot:1'))
+    assert.equal(moveItem(store, store.items.at(-1).id, store.items[0]), undefined)
+  }
+}
+const loss = settle(migrate(), false)
+const recovered = prepare(loss)
+assert.equal(worn(recovered, 'Weapon').kind, 'guns')
+assert.equal(total(recovered, 'ammo'), 14)
+assert.equal(prepare(recovered), recovered)
+assert.equal(total(loss, 'ammo'), 0)
+assert.equal(prepare(blank()).items.length, 0)
+assert.deepEqual(recovered.items.map((p) => p.id).sort(), loss.items.map((p) => p.id).sort())
+const reloadKit = blank()
+for (const [kind, qty] of [
+  ['guns', 1],
+  ['ammo', 8],
+  ['ammo', 6],
+  ['nine', 3],
+  ['pistol', 1],
+]) {
+  assert.ok(add(reloadKit, kind, kind === 'guns' ? 'worn' : 'pack', qty))
+}
+const reloading = new Raid(reloadKit, () => {})
+reloading.enemies = []
+const containers = () => reloading.store.items.filter((p) => p.area.startsWith('loot:'))
+const generated = structuredClone(containers())
+assert.equal(new Set(generated.map((p) => p.area)).size, reloading.loot.length)
+reloading.weapon.loaded = 3
+reloading.press('KeyR')
+for (const code of ['KeyI', 'KeyH', 'KeyI']) {
+  reloading.press(code)
+  reloading.tick(2)
+  assert.equal(reloading.mag, 3)
+  assert.equal(reloading.reserve, 7)
+  reloading.panel = null
+}
+reloading.tick(1.3)
+assert.equal(reloading.mag, 7)
+assert.equal(reloading.reserve, 3)
+assert.equal(total(reloading.store, 'nine'), 3)
+assert.deepEqual(containers(), generated)
+reloading.attack()
+reloading.press('KeyR')
+const spare = reloading.store.items.find((p) => p.area === 'pack' && p.kind === 'pistol')
+reloading.changeInventory(moveItem(reloading.store, spare.id, at('worn'), 'Weapon'))
+assert.equal(reloading.reload, 0)
+reloading.tick(1.4)
+assert.equal(reloading.mag, 0)
+assert.equal(reloading.reserve, 3)
+const limited = new Raid(migrate({ ...old, guns: 1, ammo: 7 }), () => {})
+limited.attack()
+limited.press('KeyR')
+assert.match(limited.message, /No spare M1911 ammo · 6 loaded/)
+Object.assign(limited.hero, { x: -1, z: -1 })
+limited.press('KeyI')
+assert.equal(limited.panel, 'loot:0')
+const found = limited.store.items.find((p) => p.area === limited.panel && p.kind === 'ammo')
+limited.changeInventory(moveItem(limited.store, found.id, at('pack', 0, 2)))
+assert.equal(limited.until, 0)
+limited.panel = null
+limited.press('KeyR')
+limited.tick(1.3)
+assert.deepEqual([limited.mag, limited.reserve], [7, 2])
+console.log('OK · Stack limits, overflow, loss recovery, reload across stacks and panels')
+
+// IDs must remain unique. Merges may retire a consumable ID, never a unit.
 const rng = seeded(912)
-const signature = (store) =>
-  store.items
-    .map(({ id, kind, qty, loaded }) => [id, kind, qty, loaded])
-    .sort((a, b) => a[0] - b[0])
+const signature = (store) => {
+  assert.equal(new Set(store.items.map((p) => p.id)).size, store.items.length)
+  for (const p of store.items) assert.ok(p.qty > 0 && p.qty <= (defs[p.kind].stack ?? Infinity))
+  return {
+    totals: Object.keys(defs).map((kind) => count(store, kind)),
+    gear: store.items
+      .filter((p) => !defs[p.kind].stack)
+      .map(({ id, kind, qty, loaded }) => [id, kind, qty, loaded])
+      .sort((a, b) => a[0] - b[0]),
+  }
+}
 const state = new Raid(migrate(), () => {})
 const expected = signature(state.store)
 let moved = 0

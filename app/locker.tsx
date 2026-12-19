@@ -11,6 +11,9 @@ import {
   defs,
   describe,
   dimensions,
+  itemAt,
+  prepare,
+  total,
   moveItem,
   resupply,
   size,
@@ -44,10 +47,22 @@ function target(store: Store, d: Drag) {
   const area = el.dataset.grid as Grid
   const rect = el.getBoundingClientRect(),
     { w, h } = dimensions(store, area)
-  const x = Math.floor(((d.left - rect.left) * w) / rect.width) - d.dx
-  const y = Math.floor(((d.top - rect.top) * h) / rect.height) - d.dy
-  const place = at(area, x, y, d.turned)
-  return { place, next: moveItem(store, d.piece.id, place) }
+  const x = Math.floor(((d.left - rect.left) * w) / rect.width)
+  const y = Math.floor(((d.top - rect.top) * h) / rect.height)
+  const hit = itemAt(store, area, x, y)
+  // Use the cell under the pointer, even when dragging a rotated two-cell medkit.
+  if (hit && hit.id !== d.piece.id) {
+    const place = at(area, hit.x, hit.y, hit.turned)
+    const next = moveItem(store, d.piece.id, place)
+    const merged = next && next.items.find((p) => p.id === hit.id)!.qty - hit.qty
+    return { place, next, merged }
+  }
+  const place = at(area, x - d.dx, y - d.dy, d.turned)
+  const anchor = itemAt(store, area, place.x, place.y)
+  return {
+    place,
+    next: anchor && anchor.id !== d.piece.id ? undefined : moveItem(store, d.piece.id, place),
+  }
 }
 function bounds(p: Pick<Piece, 'x' | 'y' | 'kind' | 'turned'>, grid: { w: number; h: number }) {
   const { w, h } = size(p)
@@ -110,6 +125,7 @@ export function Locker({
     function key(e: KeyboardEvent) {
       if (e.code === 'Escape' || e.code === 'KeyI' || e.code === 'KeyE') {
         e.stopImmediatePropagation()
+        if (e.repeat) return
         if (drag) cancel()
         else close()
       }
@@ -131,9 +147,17 @@ export function Locker({
         setDrag({ ...drag, held: false })
         return
       }
-      const next = target(store, { ...drag, left: e.clientX, top: e.clientY })?.next
+      const result = target(store, { ...drag, left: e.clientX, top: e.clientY })
+      const next = result?.next
+      setHover(undefined)
       if (next) change(next)
-      setNotice(next ? 'Item moved' : 'Cannot place here · Item returned')
+      setNotice(
+        result?.merged
+          ? 'Stacked ×' + result.merged
+          : next
+            ? 'Item moved'
+            : 'Cannot place here · Item returned',
+      )
       setDrag(null)
     }
     function reset() {
@@ -171,6 +195,7 @@ export function Locker({
         <div className="sub">
           {title}{' '}
           <span>
+            {!list.length && 'Empty · '}
             {dim.w} × {dim.h} · {free} free
           </span>
         </div>
@@ -206,7 +231,9 @@ export function Locker({
       </section>
     )
   }
-  const selected = drag?.piece || hover
+  const selected = drag?.piece || (hover && store.items.find((p) => p.id === hover.id))
+  const weapon = worn(store, 'Weapon')
+  const supply = weapon && defs[weapon.kind].supply
   return (
     <div
       className="overlay"
@@ -269,14 +296,26 @@ export function Locker({
             : notice || 'Drag items between grids or onto equipment slots.'}
           {drag && (
             <b className={preview?.next ? 'good' : ''}>
-              {preview?.next ? ' Fits' : ' Cannot place'}
+              {preview?.merged
+                ? ' Stack +' + preview.merged
+                : preview?.next
+                  ? ' Fits'
+                  : ' Cannot place'}
             </b>
           )}
         </div>
         <p>
-          Drag or click to pick up · R to rotate · Esc to cancel · Drop gear on a matching slot to
-          swap.
+          {supply && weapon
+            ? defs[supply].name +
+              ' · ' +
+              weapon.loaded +
+              ' loaded · ' +
+              total(store, supply) +
+              ' spare'
+            : 'No weapon equipped'}
+          {base && ' · Only packed supplies enter the raid.'}
         </p>
+        <p>Drag or click · Drop on matching supplies to stack · R to rotate · Esc to cancel</p>
         {base && (
           <div className="refill">
             {store.pages > 1 && (
@@ -292,6 +331,21 @@ export function Locker({
                 </button>
               </>
             )}
+            <button
+              disabled={!!drag}
+              title="Fill empty slots and pack missing supplies from your stash"
+              onClick={() => {
+                const next = prepare(store)
+                if (next !== store) change(next)
+                setNotice(
+                  next === store
+                    ? 'Nothing available to pack'
+                    : 'Packed available gear and supplies',
+                )
+              }}
+            >
+              Pack from stash
+            </button>
             Restock
             {supplies.map((kind) => (
               <button
@@ -309,7 +363,8 @@ export function Locker({
                   )
                   if (next) {
                     change(next)
-                    setPage(Number(next.items.at(-1)!.area.split(':')[1]))
+                    const changed = next.items.find((p, i) => p !== store.items[i])!
+                    setPage(Number(changed.area.split(':')[1]))
                   }
                   setNotice(next ? 'Added to stash' : 'Stash full')
                 }}

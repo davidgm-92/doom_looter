@@ -7,6 +7,7 @@ type Definition = {
   slot?: Slot
   protection?: number
   rows?: number
+  stack?: number
   supply?: 'ammo' | 'nine' | 'shells'
   capacity?: number
   power?: number
@@ -32,11 +33,11 @@ const catalog = {
     power: 56,
   },
   knives: { name: 'Knife', w: 2, h: 1, slot: 'Blade' },
-  ammo: { name: 'M1911 ammo', w: 1, h: 1 },
-  nine: { name: '9 mm ammo', w: 1, h: 1 },
-  shells: { name: 'Shells', w: 1, h: 1 },
-  meds: { name: 'Medkit', w: 2, h: 1 },
-  bandage: { name: 'Bandage', w: 1, h: 1 },
+  ammo: { stack: 99, name: 'M1911 ammo', w: 1, h: 1 },
+  nine: { stack: 99, name: '9 mm ammo', w: 1, h: 1 },
+  shells: { stack: 99, name: 'Shells', w: 1, h: 1 },
+  meds: { stack: 10, name: 'Medkit', w: 2, h: 1 },
+  bandage: { stack: 10, name: 'Bandage', w: 1, h: 1 },
   parts: { name: 'Parts', w: 1, h: 1 },
   cap: { name: 'Mist helmet', w: 2, h: 2, slot: 'Helmet', protection: 20 },
   helm: { name: 'Ironwood helmet', w: 2, h: 2, slot: 'Helmet', protection: 40 },
@@ -61,6 +62,7 @@ export const total = (s: Store, kind: Kind, area: Area = 'pack') =>
   s.items.reduce((n, p) => (p.area === area && p.kind === kind ? n + p.qty : n), 0)
 export function describe(p: Piece) {
   const d = defs[p.kind]
+  if (d.stack) return '×' + p.qty + ' / ' + d.stack
   if (d.rows) return '6 × ' + d.rows + ' cells'
   if (d.protection) return d.protection + '% ' + (d.slot === 'Helmet' ? 'block' : 'reduction')
   if (d.supply) return defs[d.supply].name + ' · ' + p.loaded + '/' + d.capacity
@@ -103,10 +105,36 @@ function space(s: Store, p: Piece, area: Grid) {
         if (fits(s, candidate)) return candidate
       }
 }
+export function itemAt(s: Store, area: Grid, x: number, y: number) {
+  return s.items.find((p) => {
+    if (p.area !== area) return false
+    const { w, h } = size(p)
+    return x >= p.x && x < p.x + w && y >= p.y && y < p.y + h
+  })
+}
+
+// A merge updates just these two stacks. Keep any remainder in its original cells.
+function combine(s: Store, p: Piece, dest: Piece) {
+  const limit = defs[p.kind].stack
+  if (!limit || p.kind !== dest.kind || p.id === dest.id) return
+  const moved = Math.min(limit - dest.qty, p.qty)
+  if (moved <= 0) return
+  const items = s.items.flatMap((q) => {
+    if (q.id === dest.id) return [{ ...q, qty: q.qty + moved }]
+    if (q.id !== p.id) return [q]
+    return moved === p.qty ? [] : [{ ...q, qty: q.qty - moved }]
+  })
+  return { ...s, items }
+}
 // A drag never removes its source. Preview and commit use the same transaction.
 export function moveItem(s: Store, id: number, to: Place, slot?: Slot): Store | undefined {
   const p = s.items.find((q) => q.id === id)
   if (!p) return
+  if (to.area !== 'worn') {
+    if (!Number.isInteger(to.x) || !Number.isInteger(to.y)) return
+    const dest = itemAt(s, to.area, to.x, to.y)
+    if (dest && dest !== p) return combine(s, p, dest)
+  }
   const next = { ...s, items: s.items.filter((q) => q !== p) }
   if (to.area === 'worn') {
     if (!slot || defs[p.kind].slot !== slot || p.area === 'worn') return
@@ -126,6 +154,26 @@ export function moveItem(s: Store, id: number, to: Place, slot?: Slot): Store | 
   // Removing or replacing a pack can invalidate a previously legal row.
   if (next.items.every((q) => fits(next, q))) return next
 }
+// Explicit base action. Only fill missing slots and supplies from existing stash lots.
+export function prepare(s: Store) {
+  let next = s
+  const stash = (p: Piece) => p.area.startsWith('stash:')
+  for (const slot of slots) {
+    if (worn(next, slot)) continue
+    const gear = next.items.find((p) => stash(p) && defs[p.kind].slot === slot)
+    if (gear) next = moveItem(next, gear.id, at('worn'), slot) ?? next
+  }
+  const weapon = worn(next, 'Weapon')
+  const ammo = weapon && defs[weapon.kind].supply
+  for (const kind of [ammo, 'bandage', 'meds'] as const) {
+    if (!kind || total(next, kind)) continue
+    const lot = next.items.find((p) => stash(p) && p.kind === kind)
+    if (!lot) continue
+    const dest = space(next, lot, 'pack')
+    if (dest) next = moveItem(next, lot.id, dest) ?? next
+  }
+  return next
+}
 export function take(s: Store, kind: Kind, n: number) {
   if (n <= 0 || !Number.isSafeInteger(n) || total(s, kind) < n) return false
   for (const p of s.items) {
@@ -135,26 +183,49 @@ export function take(s: Store, kind: Kind, n: number) {
     n -= used
     if (!n) break
   }
-  s.items = s.items.filter((p) => p.qty)
+  s.items = s.items.filter((p) => p.area !== 'pack' || p.kind !== kind || p.qty > 0)
   return true
 }
+// Place new lots atomically. A failed allocation must never leave a partial grant.
 export function add(s: Store, kind: Kind, area: Area, qty = 1) {
-  const p = { ...at(area), id: s.next, kind, qty, loaded: 0 }
-  if (qty <= 0 || !Number.isSafeInteger(qty) || (defs[kind].slot && qty !== 1)) return false
-  const placed =
-    area === 'worn'
-      ? !worn(s, defs[kind].slot!) && defs[kind].slot
-        ? p
-        : undefined
-      : space(s, p, area)
-  if (!placed) return false
-  s.items.push(placed)
-  s.next++
+  const { slot, stack } = defs[kind]
+  if (qty <= 0 || !Number.isSafeInteger(qty) || (slot && qty !== 1)) return false
+  if (area === 'worn' && (!slot || worn(s, slot))) return false
+  const draft = { ...s, items: [...s.items] }
+  while (qty > 0) {
+    const amount = Math.min(qty, stack ?? qty)
+    const p = { ...at(area), id: draft.next, kind, qty: amount, loaded: 0 }
+    const placed = area === 'worn' ? p : space(draft, p, area)
+    if (!placed) return false
+    draft.items.push(placed)
+    draft.next++
+    qty -= amount
+  }
+  s.items = draft.items
+  s.next = draft.next
   return true
 }
 export function resupply(s: Store, kind: Kind, qty = 1) {
+  if (!Number.isSafeInteger(qty) || qty <= 0) return
   const next = { ...s, items: [...s.items] }
-  for (let i = 0; i < s.pages; i++) if (add(next, kind, `stash:${i}`, qty)) return next
+  const limit = defs[kind].stack
+  if (limit) {
+    for (const [i, p] of next.items.entries()) {
+      if (!p.area.startsWith('stash:') || p.kind !== kind || p.qty >= limit) continue
+      const amount = Math.min(limit - p.qty, qty)
+      next.items[i] = { ...p, qty: p.qty + amount }
+      qty -= amount
+      if (!qty) return next
+    }
+  }
+  for (let i = 0; i < s.pages; i++) {
+    while (qty > 0) {
+      const n = Math.min(qty, limit ?? qty)
+      if (!add(next, kind, `stash:${i}`, n)) break
+      qty -= n
+    }
+    if (!qty) return next
+  }
 }
 const original = { guns: 3, knives: 3, ammo: 42, meds: 6, parts: 0, wins: 0 }
 const natural = (x: number) => Number.isSafeInteger(x) && x >= 0
@@ -230,6 +301,23 @@ export function readStore(storage: Pick<Storage, 'getItem'>): Store {
     )
       throw Error('Invalid inventory item')
     ids.add(p.id)
+  }
+  // Older v2 saves had no limits. Preserve IDs, positions and every unit.
+  // Reserve all original cells before allocating spillover, even on a full board.
+  for (const p of [...s.items]) {
+    const limit = defs[p.kind].stack
+    if (!limit || p.qty <= limit || p.area === 'worn') continue
+    let left = p.qty - limit
+    p.qty = limit
+    while (left) {
+      const n = Math.min(limit, left)
+      if (!add(s, p.kind, p.area, n)) {
+        const overflow = resupply(s, p.kind, n)
+        if (overflow) Object.assign(s, overflow)
+        else if (!add(s, p.kind, `stash:${s.pages++}`, n)) throw Error('No room to migrate stack')
+      }
+      left -= n
+    }
   }
   return s
 }

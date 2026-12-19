@@ -207,7 +207,9 @@ function Hud({ g, v, cursor }: { g: Raid; v: View; cursor: { x: number; z: numbe
       <div className="rounds">
         <b>{g.spec?.name ?? (g.knife ? 'Knife' : 'Unarmed')}</b>
         <strong>{count(g.mag)}</strong> / {count(g.reserve)}
-        <small>{g.spec?.supply && defs[g.spec.supply].name} · R Reload · F Knife</small>
+        <small>
+          {g.spec?.supply && defs[g.spec.supply].name} · Loaded / spare · R Reload · F Knife
+        </small>
       </div>
       {g.inside ? (
         <div className="prompt extracting">
@@ -320,12 +322,12 @@ export default function Game() {
     redraw((n) => n + 1)
   }
   function start() {
-    if (!loaded || game.current || !persist(settle(stock, false))) return
+    if (!loaded || game.current) return
     if (window.AudioContext) audio.current ??= new AudioContext()
     sound(188, 0.23)
     cursor.current = point(innerWidth / 2, innerHeight * 0.32)
     void audio.current?.resume()
-    game.current = new Raid(
+    const raid = new Raid(
       stock,
       sound,
       (source) => {
@@ -338,6 +340,8 @@ export default function Game() {
           playStep(audio.current, game.current.hero, source, gait)
       },
     )
+    if (!persist(settle(stock, false))) return
+    game.current = raid
     setStash(false)
   }
   useEffect(() => {
@@ -533,7 +537,11 @@ export default function Game() {
                   <Backpack />
                   Stash & equipment <ChevronRight />
                 </button>
-                <p className="hint">Death or leaving the raid costs all carried gear.</p>
+                <p className="hint">
+                  {!stock.items.some((p) => p.area === 'pack')
+                    ? 'Empty pack · Open Stash & equipment to prepare.'
+                    : 'Death or leaving the raid costs all carried gear.'}
+                </p>
                 <button className="enter" onClick={start} disabled={!loaded || !!error}>
                   {loaded ? 'Start raid' : 'Preparing sector…'} <ArrowRight />
                 </button>
@@ -550,11 +558,11 @@ export default function Game() {
         (stash || g?.panel) && (
           <Locker
             source={g?.panel ?? 'base'}
-            corpse={g?.near?.corpse}
+            corpse={g?.loot.find((p) => p.area === g.panel)?.corpse}
             store={g?.store ?? stock}
             change={(s) => {
               if (g) {
-                g.store = s
+                g.changeInventory(s)
                 redraw((n) => n + 1)
               } else persist(s)
             }}
