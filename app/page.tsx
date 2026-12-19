@@ -50,6 +50,7 @@ const controls = [
   ['F', 'Knife'],
   ['H', 'Field care'],
   ['I', 'Inventory'],
+  ['V', 'Cycle camera'],
   ['E', 'Search a crate or corpse'],
   ['M', 'Sector map and exits'],
   ['Esc', 'Pause / Cancel move'],
@@ -120,6 +121,12 @@ function Hud({ g, v, cursor }: { g: Raid; v: View; cursor: { x: number; z: numbe
       data-speed={a.speed.toFixed(2)}
       data-crouch={a.crouch.toFixed(2)}
       data-distance={g.distance.toFixed(2)}
+      data-camera={g.camera.name}
+      data-pitch={g.camera.pitch}
+      data-frame={g.camera.halfHeight(innerWidth / innerHeight)}
+      data-yaw={a.yaw}
+      data-player-x={center.x}
+      data-player-y={center.z}
       data-pan={Math.hypot(g.look.x, g.look.z).toFixed(2)}
       data-mag={g.mag}
       data-slash={a.slash > 0}
@@ -141,6 +148,10 @@ function Hud({ g, v, cursor }: { g: Raid; v: View; cursor: { x: number; z: numbe
       <div className="location">
         <MapPin size={19} />
         Ash Forest <span>{clock(g.time)}</span>
+      </div>
+      <div className="viewName" aria-live="polite">
+        <kbd>V</kbd>
+        {g.camera.name}
       </div>
       <div className="tips">
         <kbd>M</kbd> Map <kbd>I</kbd> Inventory <kbd>H</kbd> Care <kbd>ESC</kbd> Pause
@@ -357,7 +368,14 @@ export default function Game() {
     const updateAim = (dt = 0) => {
       const r = game.current
       if (!r || r.panel || r.mapOpen) return
-      if (view.current) r.aimAt(view.current.cursorOffset(cursor.current.x, cursor.current.z), dt)
+      const { x, z } = cursor.current
+      r.camera.advance(dt, r.aimingCamera)
+      // Base scale drives pan, current scale drives the cursor and the reticle.
+      r.aimAt(
+        r.camera.offset(x, z, innerWidth, innerHeight),
+        dt,
+        r.camera.offset(x, z, innerWidth, innerHeight, false),
+      )
     }
     const draw = (now: number) => {
       const r = game.current,
@@ -412,9 +430,12 @@ export default function Game() {
       move(e)
       if (e.button === 2) r.held = true
       if (!e.button && view.current) {
-        // Sample inside the visible circle in CSS pixels before isometric unprojection.
+        // Sample inside the visible circle in CSS pixels before unprojection.
         const offset = sampleReticle(r.spread)
-        r.attack(false, view.current.cursorOffset(e.clientX + offset.x, e.clientY + offset.z))
+        r.attack(
+          false,
+          r.camera.offset(e.clientX + offset.x, e.clientY + offset.z, innerWidth, innerHeight),
+        )
       }
     }
     const up = (e: MouseEvent) => {

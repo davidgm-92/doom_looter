@@ -3,7 +3,7 @@ import { visible } from './vision'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { actor, Actor, Raid } from './raid'
-import { posture, legPose, hipHeight, viewHalfHeight } from './pose'
+import { posture, legPose, hipHeight } from './pose'
 import {
   cars,
   exits,
@@ -109,8 +109,6 @@ export async function makeView(canvas: HTMLCanvasElement) {
   scene.add(base, field)
   const menu = new T.PerspectiveCamera(36, 1, 0.05, 110)
   const cam = new T.OrthographicCamera(-12, 12, 8, -8, 0.1, 95)
-  cam.position.set(18, 22.7, 18)
-  cam.lookAt(0, 0.8, 0)
   const key = new T.DirectionalLight(0xffdfaa, 2.25)
   key.castShadow = true
   key.shadow.mapSize.set(2048, 2048)
@@ -549,9 +547,6 @@ export async function makeView(canvas: HTMLCanvasElement) {
     menu.lookAt(0, 1.05, -8)
     portrait.group.position.x = -0.398 * a
     menu.updateProjectionMatrix()
-    const s = viewHalfHeight(a)
-    Object.assign(cam, { left: -s * a, right: s * a, top: s, bottom: -s })
-    cam.updateProjectionMatrix()
     renderer.shadowMap.needsUpdate = true
   }
   resize()
@@ -582,10 +577,14 @@ export async function makeView(canvas: HTMLCanvasElement) {
       b.group.visible = visible(a, enemy)
       if (b.group.visible) b.sync(enemy)
     })
+    // The projection of a vertical obstacle onto the ground changes with pitch.
+    const slope = game.camera.slope
     for (const { p, roof, upper } of rooms) {
       const cut =
         insideShelter(a, p) ||
-        (dist(a, p) < 8 && p.x + p.z > a.x + a.z) ||
+        (dist(a, p) < 5 + 4.6 * Math.SQRT2 * slope &&
+          p.x + p.z > a.x + a.z &&
+          Math.abs(p.x - p.z - a.x + a.z) < 7.5) ||
         game.loot.some((l) => insideShelter(l, p) && game.seesLoot(l)) ||
         game.enemies.some((e) => insideShelter(e, p) && visible(a, e))
       if (roof.visible === cut) renderer.shadowMap.needsUpdate = true
@@ -614,15 +613,14 @@ export async function makeView(canvas: HTMLCanvasElement) {
     for (const beacon of beacons) beacon.material.opacity = 0.35 + 0.1 * Math.sin(t * 4)
     const cx = a.x + game.look.x,
       cz = a.z + game.look.z
-    cam.position.set(cx + 18, 22.7, cz + 18)
-    cam.lookAt(cx, 0.8, cz)
+    game.camera.apply(cam, cx, cz, innerWidth / innerHeight)
     for (const m of cover) {
       const x = m.position.x - a.x,
         z = m.position.z - a.z
       const hide =
         x + z > 0 &&
         Math.abs(x - z) < (m.geometry === geo.refugio ? 6.6 : 3) &&
-        x + z < (m.geometry === geo.refugio ? 12 : 5)
+        x + z < (m.geometry === geo.refugio ? 6 + 2 * 5.74 * slope : 3 + 2 * 1.64 * slope)
       m.material.transparent = hide
       m.material.opacity = hide ? 0.23 : 1
       m.material.depthWrite = !hide
@@ -637,7 +635,11 @@ export async function makeView(canvas: HTMLCanvasElement) {
         batch.getMatrixAt(i, mat)
         const d = x + z - a.x - a.z
         mat.elements[5] =
-          d > 0 && d < 12 * scale && Math.abs(x - z - a.x + a.z) < 2.57 * scale ? 0.12 : scale
+          d > 0 &&
+          d < (2.57 + 2 * 7.45 * slope) * scale &&
+          Math.abs(x - z - a.x + a.z) < 2.57 * scale
+            ? 0.12
+            : scale
         batch.setMatrixAt(i, mat)
       })
       batch.instanceMatrix.needsUpdate = true
@@ -648,18 +650,9 @@ export async function makeView(canvas: HTMLCanvasElement) {
     v.set(p.x, h, p.z).project(cam)
     return point(((v.x + 1) * innerWidth) / 2, ((1 - v.y) * innerHeight) / 2)
   }
-  const dir = new T.Vector3()
-  function cursorOffset(x: number, y: number) {
-    // Intersect the cursor ray with the horizontal plane at torso height.
-    cam.getWorldDirection(dir)
-    v.set((2 * x) / innerWidth - 1, 1 - (2 * y) / innerHeight, 0).unproject(cam)
-    v.addScaledVector(dir, (1.24 - v.y) / dir.y)
-    return point(v.x - (cam.position.x - 18), v.z - (cam.position.z - 18))
-  }
   return {
     draw,
     screen,
-    cursorOffset,
     dispose() {
       window.removeEventListener('resize', resize)
       scene.traverse((o) => {

@@ -4,7 +4,6 @@ import type { Actor } from './raid'
 export const link = 0.39
 export const ankleHeight = 0.14
 export const hipHeight = 0.875
-export const viewHalfHeight = (aspect: number) => Math.max(7.65, 10.3 / aspect)
 
 export function posture(a: Actor) {
   const run = a.rise ? 0 : Math.min(1, Math.max(0, (a.speed - 4) / 2.8))

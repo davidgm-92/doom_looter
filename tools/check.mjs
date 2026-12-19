@@ -141,7 +141,8 @@ try {
     }, knife)
     return frame.jsonValue()
   }
-  await page.mouse.move(793, 365)
+  // Keep the close target at the same world distance after the wider view and aim pullback.
+  await page.mouse.move(769, 369)
   await page.mouse.down({ button: 'right' })
   await until(() => Number(document.querySelector('.hud')?.dataset.spread) <= 6)
   report.aim = await state()
@@ -151,7 +152,7 @@ try {
   assert.ok(+report.far.spread > +report.aim.spread + 30)
   assert.ok(+report.far.distance > 12)
   await shot('lejos')
-  await page.mouse.move(793, 365)
+  await page.mouse.move(769, 369)
   await until(() => Number(document.querySelector('.hud')?.dataset.pan) < 0.05)
   await shot('apuntado')
   await page.keyboard.press('c')

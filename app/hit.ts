@@ -1,3 +1,4 @@
+import { cursorHeight, originalSlope } from './camera.ts'
 import type { Actor } from './raid.ts'
 import type { Zone } from './health.ts'
 import { coverEntry, entry, type Position, type Point } from './world.ts'
@@ -63,15 +64,15 @@ export function intersect<T extends Actor>(
   }
   return { hit, end: interpolate(a, b, Math.min(1, t)) }
 }
-// Pick the surface under the isometric cursor. A second segment from the actor
+// Pick the surface under the current cursor. A second segment from the actor
 // resolves intervening bodies and cover independently of camera visibility.
-export function aimSurface(p: Point, actors: Actor[]) {
+export function aimSurface(p: Point, actors: Actor[], slope = originalSlope) {
   const at = (y: number) => {
-    const shift = ((y - 1.24) * 18) / 21.9
+    const shift = (y - cursorHeight) * slope
     return { x: p.x + shift, y, z: p.z + shift }
   }
   const pick = intersect(at(4), at(0), actors, false)
-  return pick.hit ? pick.end : at(1.24)
+  return pick.hit ? pick.end : at(cursorHeight)
 }
 export function extend(a: Position, b: Position, range: number) {
   const distance = Math.hypot(b.x - a.x, b.z - a.z)

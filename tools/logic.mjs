@@ -2,9 +2,11 @@
 import { migrate, total, moveItem, at } from '../app/inventory.ts'
 import assert from 'node:assert/strict'
 import { Raid, dist, point, sees, hears, sampleReticle, hitChance, pace } from '../app/raid.ts'
-import { legPose, posture, link, ankleHeight, viewHalfHeight } from '../app/pose.ts'
+import { legPose, posture, link, ankleHeight } from '../app/pose.ts'
 import { exits, line, route, boxes, seeded, walkable } from '../app/world.ts'
 import { OrthographicCamera, Vector3 } from 'three'
+import { views, cursorHeight } from '../app/camera.ts'
+import { aimSurface } from '../app/hit.ts'
 
 const fresh = () => new Raid(migrate(), () => {}, undefined, undefined, seeded(71))
 const patrol = fresh()
@@ -187,45 +189,92 @@ const rng = seeded(88)
 const shot = fresh()
 shot.enemies = []
 let checked = 0
+const rig = shot.camera
+const camera = new OrthographicCamera(-12, 12, 8, -8, 0.1, 95)
+const v = new Vector3()
+const closeEnough = (a, b) => assert.ok(Math.abs(a - b) < 1e-7, a + ' ≠ ' + b)
 for (const [width, height] of [
   [1366, 768],
   [1920, 1080],
   [900, 900],
+  [640, 900],
+  [1920, 720],
 ]) {
-  const ratio = width / height,
-    s = viewHalfHeight(ratio)
-  const camera = new OrthographicCamera(-s * ratio, s * ratio, s, -s, 0.1, 95)
-  const v = new Vector3()
-  for (let n = 0; n < 1000; n++) {
-    const mx = width * rng(),
-      my = height * rng()
-    shot.look = point(rng() * 6 - 3, rng() * 6 - 3)
-    camera.position.set(18 + shot.look.x, 22.7, 18 + shot.look.z)
-    camera.lookAt(shot.look.x, 0.8, shot.look.z)
-    camera.updateMatrixWorld()
-    const dir = camera.getWorldDirection(new Vector3())
-    function offset(x, y) {
-      v.set((2 * x) / width - 1, 1 - (2 * y) / height, 0).unproject(camera)
-      v.addScaledVector(dir, (1.24 - v.y) / dir.y)
-      return point(v.x - shot.look.x, v.z - shot.look.z)
+  const ratio = width / height
+  for (const view of views) {
+    assert.equal(rig.name, view.name)
+    for (let n = 0; n < 1000; n++) {
+      // Include mid-transition frames and both directions of the zoom.
+      if (n === 975) shot.press('KeyV')
+      const mx = width * rng(),
+        my = height * rng()
+      shot.held = n % 100 < 50
+      shot.aim = rng()
+      shot.recoil = rng() * 0.3
+      rig.advance(1 / 60, shot.held)
+      const offset = (x, y) => rig.offset(x, y, width, height)
+      shot.aimAt(offset(mx, my), 1 / 60, rig.offset(mx, my, width, height, false))
+      rig.apply(camera, shot.look.x, shot.look.z, ratio)
+      const radius = shot.spread
+      const jitter = sampleReticle(radius, rng)
+      const target = offset(mx + jitter.x, my + jitter.z)
+      v.set(target.x + shot.look.x, cursorHeight, target.z + shot.look.z).project(camera)
+      closeEnough(((v.x + 1) * width) / 2, mx + jitter.x)
+      closeEnough(((1 - v.y) * height) / 2, my + jitter.z)
+      shot.cooldown = 0
+      shot.weapon.loaded = 1
+      shot.attack(false, target)
+      const { b } = shot.traces.pop()
+      const t = Math.hypot(target.x + shot.look.x, target.z + shot.look.z) / Math.hypot(b.x, b.z)
+      v.set(b.x * t, cursorHeight, b.z * t).project(camera)
+      assert.ok(Math.hypot(((v.x + 1) * width) / 2 - mx, ((1 - v.y) * height) / 2 - my) < radius)
+      // Project an actual actor's head, pick its surface and project back onto the same pixel.
+      v.set(0, 1.715, 0).project(camera)
+      const hx = ((v.x + 1) * width) / 2,
+        hy = ((1 - v.y) * height) / 2
+      const p = offset(hx, hy)
+      const hit = aimSurface(point(p.x + shot.look.x, p.z + shot.look.z), [shot.hero], rig.slope)
+      assert.ok(hit.y > 1.7)
+      v.set(hit.x, hit.y, hit.z).project(camera)
+      closeEnough(((v.x + 1) * width) / 2, hx)
+      closeEnough(((1 - v.y) * height) / 2, hy)
+      checked++
     }
-    shot.held = n % 2 === 0
-    shot.aim = rng()
-    shot.recoil = rng() * 0.3
-    shot.aimAt(offset(mx, my))
-    const radius = shot.spread
-    const jitter = sampleReticle(radius, rng)
-    const target = offset(mx + jitter.x, my + jitter.z)
-    shot.cooldown = 0
-    shot.weapon.loaded = 1
-    shot.attack(false, target)
-    const { b } = shot.traces.pop()
-    const t = Math.hypot(target.x + shot.look.x, target.z + shot.look.z) / Math.hypot(b.x, b.z)
-    v.set(b.x * t, 1.24, b.z * t).project(camera)
-    assert.ok(Math.hypot(((v.x + 1) * width) / 2 - mx, ((1 - v.y) * height) / 2 - my) < radius)
-    checked++
+    closeEnough(rig.pitch, views[rig.index].pitch)
   }
 }
+// End-to-end picking with the same pixel input as the browser.
+for (const [i, view] of views.entries()) {
+  const raid = fresh()
+  const enemy = raid.enemies[0]
+  Object.assign(enemy, { x: 2, z: 2, yaw: -0.75 * Math.PI })
+  raid.enemies = [enemy]
+  for (let n = 0; n < i; n++) raid.press('KeyV')
+  raid.camera.advance(1, true)
+  raid.look = point(1.25, -0.4)
+  raid.camera.apply(camera, raid.look.x, raid.look.z, 16 / 9)
+  v.set(enemy.x, 1.715, enemy.z).project(camera)
+  const underCursor = raid.camera.offset((1 + v.x) * 640, (1 - v.y) * 360, 1280, 720)
+  raid.aimAt(underCursor)
+  raid.attack(false, underCursor)
+  assert.equal(enemy.body.head.vitality, 0, view.name)
+}
+assert.equal(rig.index, 0)
+shot.mapOpen = true
+shot.press('KeyV')
+shot.mapOpen = false
+shot.panel = 'pack'
+shot.press('KeyV')
+shot.panel = null
+assert.equal(rig.index, 0)
+rig.cycle()
+rig.advance(0.1, true)
+const pitch = rig.pitch
+rig.cycle()
+rig.advance(0, true)
+assert.equal(rig.pitch, pitch)
+rig.advance(1, false)
+closeEnough(rig.pitch, views[2].pitch)
 console.log('OK ·', checked, 'trayectorias proyectadas dentro de la retícula.')
 
 const mover = fresh()

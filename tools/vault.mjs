@@ -150,6 +150,18 @@ try {
   assert.ok(Math.abs(+inside.x - 5) < 0.2 && Math.abs(+inside.z - 13) < 0.2)
   assert.match(inside.prompt, /Search crate/)
   await shot('shelter')
+  await page.mouse.down({ button: 'right' })
+  for (const name of ['Tactical', 'Low angle', 'Close follow', 'Isometric']) {
+    await page.keyboard.press('v')
+    await tick(5)
+    const view = await state()
+    assert.equal(view.camera, name)
+    assert.match(view.prompt, /Search crate/)
+    assert.equal(view.x, inside.x)
+    assert.equal(view.z, inside.z)
+    await shot('shelter-' + name.replace(' ', '-'))
+  }
+  await page.mouse.up({ button: 'right' })
   await page.keyboard.press('e')
   await tick(1)
   assert.ok(await page.locator('[data-grid="loot:5"] [data-kind="helm"]').isVisible())

@@ -1,3 +1,4 @@
+import { RaidCamera } from './camera.ts'
 import { visible } from './vision.ts'
 import { body, bleed, wound, injured, mobility, protection, labels } from './health.ts'
 import { origin, intersect, aimSurface, extend } from './hit.ts'
@@ -208,6 +209,7 @@ export class Raid {
   keys = new Set<string>()
   held = false
   aim = 0
+  camera = new RaidCamera()
   look = point(0, 0)
   distance = 0
   moving = false
@@ -281,17 +283,19 @@ export class Raid {
   }
   // Use the unshifted cursor to drive the camera, so it cannot feed back on itself.
   // Add the current shift only when finding the actual world point under the cursor.
-  aimAt(cursor: Point, dt = 0) {
-    const d = Math.hypot(cursor.x, cursor.z)
-    const push =
-      this.held && !this.sprinting && !this.vault && this.weapon
-        ? pistol.pan *
-          Math.min(1, Math.max(0, (d - pistol.close) / (pistol.effective - pistol.close)))
-        : 0
+  get aimingCamera() {
+    return this.held && !this.sprinting && !this.vault && !!this.weapon
+  }
+  aimAt(cursor: Point, dt = 0, pan = cursor) {
+    const d = Math.hypot(pan.x, pan.z)
+    const push = this.aimingCamera
+      ? pistol.pan *
+        Math.min(1, Math.max(0, (d - pistol.close) / (pistol.effective - pistol.close)))
+      : 0
     const amount = push / (d || 1)
     const ease = 1 - Math.exp(-dt * 9)
-    this.look.x += (cursor.x * amount - this.look.x) * ease
-    this.look.z += (cursor.z * amount - this.look.z) * ease
+    this.look.x += (pan.x * amount - this.look.x) * ease
+    this.look.z += (pan.z * amount - this.look.z) * ease
     const x = cursor.x + this.look.x,
       z = cursor.z + this.look.z
     this.distance = Math.hypot(x, z)
@@ -319,7 +323,9 @@ export class Raid {
     this.until = this.time + 2.35
   }
   press(code: string) {
-    if (this.done || this.panel || this.mapOpen || this.vault) return
+    if (this.done || this.panel || this.mapOpen) return
+    if (code === 'KeyV') return this.camera.cycle()
+    if (this.vault) return
     if (code === 'Space') {
       const target = this.jumpTarget
       if (!target) return
@@ -393,6 +399,7 @@ export class Raid {
         ? aimSurface(
             point(a.x + offset.x + this.look.x, a.z + offset.z + this.look.z),
             this.enemies,
+            this.camera.slope,
           )
         : { x: a.x + Math.sin(yaw), y: start.y, z: a.z + Math.cos(yaw) }
     const { hit, end } = intersect(

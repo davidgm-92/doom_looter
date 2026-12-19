@@ -25,10 +25,17 @@ Abre **Stash & equipment**. Arrastra un objeto o haz clic para recogerlo y otro 
 | Botón izquierdo · R · F | Atacar, recargar, usar cuchillo |
 | E · I · H | Registrar, inventario, atención por zona |
 | M · Esc | Mapa, pausa y controles |
+| V | Cambiar de cámara durante la incursión |
+
+## Cámaras
+
+Cada incursión empieza en **Isometric**, con el ángulo original y un encuadre alrededor de un 10 % más amplio. Pulsa **V** para pasar a **Tactical** (cenital y amplia), **Low angle** (más baja y próxima) y **Close follow** (más centrada en el personaje). Otra pulsación vuelve a **Isometric**. La orientación horizontal se mantiene para que WASD siga las mismas direcciones.
+
+Al mantener el botón derecho, la cámara se desplaza hacia el cursor y amplía gradualmente el encuadre un 16 %. Al soltarlo, se recentra y vuelve a su escala normal. La proyección del cursor y la selección de superficies siguen la inclinación y la escala de cada fotograma, también durante los cambios de vista.
 
 ## Zonas y atención
 
-Los seis volúmenes independientes giran con el personaje y ajustan la altura según la postura. Son aproximaciones del personaje, sin seguir cada vértice de las animaciones. Se proyecta el cursor de la cámara isométrica y se compara la primera intersección del segmento de juego con cada zona y obstáculo. Una valla baja puede proteger las piernas y deja el torso de pie al descubierto. El cuchillo queda bloqueado por la valla. Los NPC desvían el punto de destino según distancia y movimiento. La zona depende exclusivamente de la geometría.
+Los seis volúmenes independientes giran con el personaje y ajustan la altura según la postura. Son aproximaciones del personaje, sin seguir cada vértice de las animaciones. Se proyecta el cursor de la cámara activa y se compara la primera intersección del segmento de juego con cada zona y obstáculo. Una valla baja puede proteger las piernas y deja el torso de pie al descubierto. El cuchillo queda bloqueado por la valla. Los NPC desvían el punto de destino según distancia y movimiento. La zona depende exclusivamente de la geometría.
 
 La sangre global y la vitalidad de cada zona son independientes. Una herida efectiva en la cabeza mata. Antes de que haya herida, el casco Mist puede bloquear el contacto un 20 % de las veces y el Ironwood un 40 %. Trail vest y Warden vest reducen el daño al torso un 25 % y un 50 %. Cada lesión de pierna multiplica la velocidad por 0,70. Con ambas queda el 49 %. La lesión del brazo dominante amplía mucho la retícula y la marca en naranja. El otro brazo no tiene efecto secundario.
 
@@ -54,4 +61,4 @@ El juego reutiliza los once GLB activos de `public/models` mediante GLTFLoader. 
 
 Sin servidor, `npm run test:logic` ejecuta las pruebas de inventario, simulación y salud. Incluyen migración, rechazo sin pérdida, cajas, cadáveres, equipo, cada tipo de munición, extracción, colisiones y las seis zonas desde el cursor. Se comprueban cobertura, cambio de orientación, protección con valores de azar fijos, acumulación de penalizaciones, muerte y consumo de ambos recursos.
 
-Con el servidor activo, `npm test` ejecuta Playwright sobre la entrada real del juego. `node tools/restock.mjs` prueba la migración y el equipo. `node tools/stacks.mjs` comprueba guardados v2, límites de pilas, rechazos, recarga y preparación tras abandonar una incursión. `node tools/vault.mjs` prueba los saltos, el registro de un cadáver, el giro del campo de visión y la entrada y salida del primer refugio. Los perfiles son temporales y las capturas quedan en `evidence/`. Para repetir los encuentros se fija el generador de la incursión en las pruebas de navegador. Puedes indicar la ruta de Chromium con `CHROMIUM_PATH` o usar `npx playwright install chromium` si falta. En equipos sin aceleración puedes reducir la escala de la prueba con `$env:TEST_SCALE='0.5'` en PowerShell.
+Con el servidor activo, `npm test` ejecuta Playwright sobre la entrada real del juego. `node tools/cameras.mjs` comprueba las cuatro perspectivas, el encuadre, el movimiento, la repetición de tecla y la retícula en tres formatos de pantalla. Con `--compare` guarda cuatro capturas desde el mismo lugar. `node tools/restock.mjs` prueba la migración y el equipo. `node tools/stacks.mjs` comprueba guardados v2, límites de pilas, rechazos, recarga y preparación tras abandonar una incursión. `node tools/vault.mjs` prueba los saltos, el registro de un cadáver, el giro del campo de visión, la entrada y salida del primer refugio y el cambio de cámara al apuntar dentro de él. Los perfiles son temporales y las capturas quedan en `evidence/`. Para repetir los encuentros se fija el generador de la incursión en las pruebas de navegador. Puedes indicar la ruta de Chromium con `CHROMIUM_PATH` o usar `npx playwright install chromium` si falta. En equipos sin aceleración puedes reducir la escala de la prueba con `$env:TEST_SCALE='0.5'` en PowerShell.
